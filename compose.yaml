@@ -1,0 +1,71 @@
+# Local development environment for the API Gateway.
+#
+# It is deliberately self-contained: the gateway can be run and demonstrated
+# before any other microservice exists, by routing to an echo upstream that
+# reports back exactly what it received.
+#
+#   docker compose up --build
+#   curl localhost:8080/livez
+#
+# The full platform environment (a database per service, MongoDB and the broker)
+# is assembled in the shared compose file of INF-05.
+
+name: discordia-gateway
+
+services:
+  api-gateway:
+    build:
+      context: .
+    ports:
+      - "8080:8080"
+    environment:
+      ENVIRONMENT: development
+      LOG_LEVEL: debug
+      # Development-only secret. Real deployments inject it from the platform's
+      # secret store; it is never committed.
+      JWT_SECRET: local-development-secret-change-me
+      JWT_ISSUER: ""
+      JWT_AUDIENCE: ""
+      CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:3000"
+      BUS_DRIVER: log
+      # Every upstream points at the echo service until the real ones exist.
+      UPSTREAM_IDENTITY_URL: http://echo-upstream:8080
+      UPSTREAM_COMMUNITY_URL: http://echo-upstream:8080
+      UPSTREAM_CHAT_URL: http://echo-upstream:8080
+    depends_on:
+      echo-upstream:
+        condition: service_started
+    healthcheck:
+      # /livez, not /readyz: this asks whether the container should be
+      # restarted, which is a question only about the process itself.
+      test: ["CMD", "/app/gateway", "-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  # Stands in for identity, community and chat until those services exist.
+  # It echoes the request back, which makes prefix stripping and the injected
+  # identity headers visible without any other team having finished.
+  echo-upstream:
+    image: mendhak/http-https-echo:36
+    environment:
+      HTTP_PORT: "8080"
+    expose:
+      - "8080"
+
+  # Present so the gateway can be pointed at a real broker as soon as the
+  # shared Pub/Sub client (INF-06) lands. Until then BUS_DRIVER=log is enough.
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: discordia
+      RABBITMQ_DEFAULT_PASS: discordia
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
