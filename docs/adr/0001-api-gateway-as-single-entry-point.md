@@ -137,7 +137,7 @@ limiting, CORS and correlation would each be reimplemented six times across two
 languages, with every client hardcoding the address of every service. The first
 change to a service's location would break three clients.
 
-### A managed or off-the-shelf gateway (Kong, Traefik, APISIX, a cloud API Gateway)
+### A managed or off-the-shelf gateway (Kong, Traefik, APISIX, a cloud API Gateway) 
 
 Mature, batteries included, no code to maintain. **Discarded** for three reasons.
 The evaluation asks us to justify and defend our own design, and configuring a
