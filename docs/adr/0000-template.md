@@ -8,7 +8,7 @@
 ## Context
 
 What problem forced a decision? What constraints applied — from the assignment,
-from the team, from the timeline? State the facts, not the conclusion.
+from the team, from the timeline? State the facts, not the conclusion. 
 
 ## Decision
 
