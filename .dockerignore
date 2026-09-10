@@ -1,0 +1,14 @@
+.git
+.github
+.idea
+.vscode
+.env
+.env.*
+!.env.example
+docs
+*.md
+*.pdf
+*.png
+coverage.out
+coverage.html
+bin
