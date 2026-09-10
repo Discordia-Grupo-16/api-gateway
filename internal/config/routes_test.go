@@ -1,0 +1,160 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
+)
+
+// writeTable writes a route table to a temporary file and returns its path.
+func writeTable(t *testing.T, body string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "routes.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("writing the fixture: %v", err)
+	}
+	return path
+}
+
+const validTable = `
+services:
+  identity:
+    url: ${TEST_IDENTITY_URL}
+routes:
+  - path: /api/v1/auth/login
+    methods: [post]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 5
+      window: 1m
+  - path: /api/v1/users/me
+    service: identity
+    auth: required
+`
+
+func TestLoadRouteTableExpandsEnvironmentAndParsesRoutes(t *testing.T) {
+	t.Setenv("TEST_IDENTITY_URL", "http://identity:8000")
+
+	table, err := config.LoadRouteTable(writeTable(t, validTable))
+	if err != nil {
+		t.Fatalf("LoadRouteTable() = %v, want no error", err)
+	}
+
+	service := table.Services["identity"]
+	if service.Target == nil || service.Target.Host != "identity:8000" {
+		t.Fatalf("upstream target = %+v, want the value of TEST_IDENTITY_URL", service.Target)
+	}
+
+	login := table.Routes[0]
+	if got := login.NormalizedMethods(); len(got) != 1 || got[0] != "POST" {
+		t.Errorf("methods = %#v, want them upper cased", got)
+	}
+	if login.RequiresAuth() {
+		t.Error("a public route must not require authentication")
+	}
+	if login.RateLimit.WindowDuration().Minutes() != 1 {
+		t.Errorf("rate limit window = %v, want 1m", login.RateLimit.WindowDuration())
+	}
+
+	me := table.Routes[1]
+	if !me.RequiresAuth() {
+		t.Error("a route declared `required` must require authentication")
+	}
+	if got := me.NormalizedMethods(); len(got) != 5 {
+		t.Errorf("methods = %#v, want the full default verb set when none is declared", got)
+	}
+}
+
+func TestLoadRouteTableRejectsInvalidTables(t *testing.T) {
+	tests := []struct {
+		name  string
+		table string
+		want  string
+	}{
+		{
+			name:  "unset upstream variable",
+			table: "services:\n  identity:\n    url: ${TEST_UNSET_URL}\nroutes:\n  - path: /a\n    service: identity\n    auth: public\n",
+			want:  "UPSTREAM_",
+		},
+		{
+			name:  "unknown service",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    service: ghost\n    auth: public\n",
+			want:  "unknown service",
+		},
+		{
+			name:  "relative path",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: a\n    service: identity\n    auth: public\n",
+			want:  "must start with /",
+		},
+		{
+			name:  "unknown auth mode",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    service: identity\n    auth: maybe\n",
+			want:  "auth must be",
+		},
+		{
+			name:  "prefix that does not match",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    service: identity\n    auth: public\n    strip_prefix: /b\n",
+			want:  "strip_prefix",
+		},
+		{
+			name:  "duplicated route",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    methods: [GET]\n    service: identity\n    auth: public\n  - path: /a\n    methods: [GET]\n    service: identity\n    auth: public\n",
+			want:  "declared twice",
+		},
+		{
+			name:  "invalid rate limit window",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    service: identity\n    auth: public\n    rate_limit:\n      requests: 5\n      window: soon\n",
+			want:  "rate_limit.window",
+		},
+		{
+			name:  "no routes",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes: []\n",
+			want:  "no routes declared",
+		},
+		{
+			name:  "upstream that is not an absolute url",
+			table: "services:\n  identity:\n    url: identity:8000\nroutes:\n  - path: /a\n    service: identity\n    auth: public\n",
+			want:  "invalid url",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := config.LoadRouteTable(writeTable(t, test.table))
+			if err == nil {
+				t.Fatal("LoadRouteTable() = nil, want an error")
+			}
+			if !strings.Contains(err.Error(), test.want) {
+				t.Errorf("error = %v, want it to mention %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestLoadRouteTableReportsMissingFile(t *testing.T) {
+	if _, err := config.LoadRouteTable("does/not/exist.yaml"); err == nil {
+		t.Fatal("LoadRouteTable() = nil, want an error for a missing file")
+	}
+}
+
+func TestShippedRouteTableIsValid(t *testing.T) {
+	// The table committed to the repository must always load: a typo in it
+	// stops the gateway from booting, which blocks the whole team.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+	if len(table.Routes) == 0 {
+		t.Fatal("the committed routes.yaml declares no routes")
+	}
+}
