@@ -70,14 +70,17 @@ jobs:
       # Reports known vulnerabilities in the dependency tree and in the Go
       # toolchain itself, filtered to the code paths actually reachable.
       - name: Scan dependencies
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: make vuln
 
       # SAST over our own code: hardcoded credentials, weak crypto, unhandled
       # errors on security-relevant calls.
+      #
+      # Run through `make` and pinned to a release rather than the upstream
+      # action on @master: an unpinned analyser changes behaviour on its own
+      # schedule and turns an unrelated push red, and it is one more thing
+      # running in CI that nobody reviewed.
       - name: Static analysis
-        uses: securego/gosec@master
-        with:
-          args: -exclude-dir=.github -severity medium ./...
+        run: make sast
 
   container:
     name: Build the image
