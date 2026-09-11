@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -89,7 +90,11 @@ func (r Route) RequiresAuth() bool { return r.Auth == AuthRequired }
 // environment variable, which keeps upstream addresses out of version control
 // while the topology itself stays reviewable.
 func LoadRouteTable(path string) (RouteTable, error) {
-	raw, err := os.ReadFile(path)
+	// The path is ROUTES_FILE, set by whoever deploys the gateway: it is
+	// operator configuration and never reaches this function from a request.
+	// Cleaning it normalises the value that shows up in the error below.
+	// #nosec G304 -- operator supplied configuration path, not client input
+	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return RouteTable{}, fmt.Errorf("reading route table: %w", err)
 	}

@@ -76,6 +76,13 @@ func (t *RetryTransport) backoff(attempt int) time.Duration {
 	}
 
 	step := base << (attempt - 1)
+
+	// The jitter exists to stop simultaneous clients from retrying in lockstep
+	// against a recovering upstream. It protects no secret and defends against
+	// no adversary: an attacker who could predict the delay would learn only
+	// when this gateway retries an internal call. A cryptographic source would
+	// cost a syscall per retry and buy nothing.
+	// #nosec G404 -- non-cryptographic jitter; the value guards no secret
 	return step/2 + time.Duration(rand.Int64N(int64(step/2)+1))
 }
 
