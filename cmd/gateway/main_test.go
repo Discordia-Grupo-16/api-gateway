@@ -64,6 +64,24 @@ func TestProbeFailsWhenTheEndpointIsUnhealthy(t *testing.T) {
 	}
 }
 
+func TestProbeRejectsAnInvalidPort(t *testing.T) {
+	tests := []string{"not-a-number", "0", "70000", "-1", "8080; rm -rf /"}
+
+	for _, port := range tests {
+		t.Run(port, func(t *testing.T) {
+			t.Setenv("PORT", port)
+
+			err := probe()
+			if err == nil {
+				t.Fatal("probe() = nil, want the invalid port rejected before any request is made")
+			}
+			if !strings.Contains(err.Error(), "PORT must be") {
+				t.Errorf("probe() = %v, want it to name the invalid setting", err)
+			}
+		})
+	}
+}
+
 func TestProbeFailsWhenNothingIsListening(t *testing.T) {
 	// Port 1 is privileged and unused, so the dial fails immediately.
 	t.Setenv("PORT", "1")
