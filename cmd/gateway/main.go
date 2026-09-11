@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -29,6 +30,9 @@ const readHeaderTimeout = 10 * time.Second
 
 // probeTimeout bounds the self health check.
 const probeTimeout = 2 * time.Second
+
+// defaultPort mirrors the documented default of the PORT variable.
+const defaultPort = 8080
 
 // healthProbe makes the binary check its own liveness endpoint and exit with
 // the result.
@@ -58,14 +62,28 @@ func main() {
 }
 
 // probe calls the gateway's own liveness endpoint over the loopback interface.
+//
+// The port is parsed into an integer before the address is built, so the only
+// thing the environment can influence is which local port is contacted. The
+// host is a loopback literal and cannot be redirected elsewhere.
 func probe() error {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
+	port := defaultPort
+	if raw := os.Getenv("PORT"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 65535 {
+			return fmt.Errorf("PORT must be a number between 1 and 65535, got %q", raw)
+		}
+		port = parsed
 	}
 
 	client := &http.Client{Timeout: probeTimeout}
-	response, err := client.Get("http://127.0.0.1:" + port + "/livez")
+
+	// The taint analyser follows PORT from the environment into this address
+	// and reports SSRF. It cannot see that the value is no longer a string: the
+	// host is the loopback literal and `port` is an integer already bounded to
+	// [1, 65535] above, so the only reachable destination is this process.
+	// #nosec G704 -- loopback literal host with a validated integer port
+	response, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/livez", port))
 	if err != nil {
 		return err
 	}
