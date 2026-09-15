@@ -19,7 +19,3 @@ jobs:
     with:
       go-version: "1.25"
       coverage-threshold: 70
-      extra-env: |
-        JWT_ALGORITHM=HS256
-        JWT_SECRET=ci-secret-not-for-production
-        BUS_DRIVER=noop
