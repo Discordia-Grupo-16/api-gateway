@@ -1,102 +1,25 @@
-# Continuous integration for the API Gateway.
-#
-# A broken pipeline on the main branch is a red line in the assignment, so this
-# workflow runs on every push and every pull request, and its checks are the
-# ones that gate a merge.
-#
-# The team-wide pipeline is standardised in INF-07; this is the baseline that
-# keeps this repository green in the meantime.
+# api-gateway/.github/workflows/ci.yml
+# The pipeline itself lives in discordia-ci. Replaces the inline workflow.
 
 name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [develop, main]
   pull_request:
+    branches: [develop, main]
 
-# A new push supersedes the run in flight for the same branch.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
-env:
-  GO_VERSION: "1.25"
-
 jobs:
-  quality:
-    name: Lint and test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-
-      - name: Verify go.mod is tidy
-        run: |
-          go mod tidy
-          git diff --exit-code go.mod go.sum
-
-      - name: Lint
-        run: make lint
-
-      - name: Test with coverage gate
-        run: make cover
-
-      - name: Publish the coverage profile
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage
-          path: coverage.out
-          if-no-files-found: ignore
-
-  security:
-    name: Static security analysis
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-
-      # Reports known vulnerabilities in the dependency tree and in the Go
-      # toolchain itself, filtered to the code paths actually reachable.
-      - name: Scan dependencies
-        run: make vuln
-
-      # SAST over our own code: hardcoded credentials, weak crypto, unhandled
-      # errors on security-relevant calls.
-      #
-      # Run through `make` and pinned to a release rather than the upstream
-      # action on @master: an unpinned analyser changes behaviour on its own
-      # schedule and turns an unrelated push red, and it is one more thing
-      # running in CI that nobody reviewed.
-      - name: Static analysis
-        run: make sast
-
-  container:
-    name: Build the image
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: docker/setup-buildx-action@v3
-
-      # Proves the image builds on every change; pushing it to a registry is
-      # part of the deployment story (INF-16).
-      - name: Build
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          tags: discordia/api-gateway:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+  ci:
+    uses: Discordia-Grupo-16/discordia-ci/.github/workflows/go-service.yml@v1
+    with:
+      go-version: "1.25"
+      coverage-threshold: 70
+      extra-env: |
+        JWT_ALGORITHM=HS256
+        JWT_SECRET=ci-secret-not-for-production
+        BUS_DRIVER=noop
