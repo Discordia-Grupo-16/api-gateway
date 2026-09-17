@@ -65,6 +65,27 @@ make up       # docker compose environment with an echo upstream
 - Failure messages read as `got = X, want Y`, and say why the expectation matters
   when it is not obvious.
 
+## Handling a SAST finding
+
+CI runs `gosec` over this repository and a finding fails the build. There are
+exactly two acceptable responses, and "lower the severity threshold" is neither:
+
+1. **Fix it.** The default. Often the finding points at code that is loose even
+   when it is not exploitable — `probe()` was flagged for SSRF and the real
+   problem was that it never validated `PORT`.
+2. **Suppress it with a written justification**, when the rule genuinely does not
+   apply:
+
+   ```go
+   // #nosec G404 -- non-cryptographic jitter; the value guards no secret
+   ```
+
+   The comment must say *why the rule does not apply here*, not that it is
+   inconvenient. Anyone on the team has to be able to defend it out loud.
+
+Never exclude a rule globally: the next use of a weak random number generator
+might be one that matters.
+
 ## Where the decisions live
 
 `docs/adr/` — the architecture decision records. The assignment requires each

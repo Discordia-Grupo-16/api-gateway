@@ -234,16 +234,27 @@ Causes are logged, never disclosed in the response.
 ## Testing
 
 ```bash
-make test     # race detector
-make cover    # coverage, fails below the required 70%
-make lint     # gofmt check and go vet
-make vuln     # known vulnerabilities in the dependency tree
+make test      # race detector
+make cover     # coverage, fails below the required 70%
+make lint      # gofmt check and go vet
+make security  # known vulnerabilities (govulncheck) and SAST (gosec)
 ```
+
+`make security` runs exactly what CI runs, pinned to the same analyser versions,
+so a finding shows up on your machine rather than on a red pipeline. When gosec
+reports something, the two acceptable responses — fix it, or suppress it with a
+written justification — are described in [AGENTS.md](AGENTS.md#handling-a-sast-finding).
 
 Coverage is measured with `-coverpkg=./...` because the meaningful tests are
 integration tests through `internal/router`: they drive a real request through
 the whole middleware chain into a fake upstream, and per-package coverage would
 not credit the code they exercise.
+
+It is also measured with `-p 1`. With `-coverpkg` and package test binaries
+running in parallel, the merged profile comes out incomplete and the reported
+total swings between runs on identical code — we measured anywhere from 72% to
+89%. Serialising makes it reproducible at the cost of a slower run, which is the
+right trade for a number a merge gate depends on.
 
 ## Project layout
 
