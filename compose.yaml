@@ -24,6 +24,8 @@ services:
       # Development-only secret. Real deployments inject it from the platform's
       # secret store; it is never committed.
       JWT_SECRET: local-development-secret-change-me
+      # identity's JwtClaims contract has no iss/aud fields: a non-empty value
+      # here would reject every token it actually issues.
       JWT_ISSUER: ""
       JWT_AUDIENCE: ""
       CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:3000"
