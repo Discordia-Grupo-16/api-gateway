@@ -1,15 +1,16 @@
 # ---------------------------------------------------------------------------
 # Discordia API Gateway - route table
 #
-# PROVISIONAL. These paths are a placeholder covering the CP1 critical path so
-# the gateway is runnable and testable today. They are NOT a contract: the
-# authoritative paths come from the OpenAPI specs agreed in INF-01, and this
-# file must be updated to match them before the CP1 demo.
+# Paths, methods and auth requirements come from ContratosOpenApi/ (INF-01):
+# api-gateway.yaml is the bundled contract, identity.yaml / community.yaml /
+# chat.yaml are the per-service sources it proxies to. That directory lives
+# next to this repository, not inside it - the contracts are shared across
+# every service's repo, not owned by the gateway.
 #
 # Editing this file is the only change needed to add, move or protect a route.
 #
 # Fields per route:
-#   path          chi pattern exposed by the gateway
+#   path          chi pattern exposed by the gateway (matches the contract's)
 #   methods       allowed verbs; omit to allow GET/POST/PUT/PATCH/DELETE
 #   service       key of the upstream declared under `services`
 #   auth          `public` (no token) or `required` (valid JWT)
@@ -28,10 +29,10 @@ services:
     url: ${UPSTREAM_CHAT_URL}
 
 routes:
-  # --- Users: registration and login (stories 1 and 2) ---------------------
-  # Authentication endpoints carry a much tighter allowance than the rest of
-  # the API: they are the ones worth brute forcing.
-  - path: /api/v1/auth/register
+  # --- Users: registration and sessions (stories 1 and 2) -------------------
+  # The contract declares a 429 response on both: they are the ones worth
+  # brute forcing, and the assignment requires limiting login by IP/account.
+  - path: /api/v1/users
     methods: [POST]
     service: identity
     auth: public
@@ -41,7 +42,7 @@ routes:
       requests: 5
       window: 1m
 
-  - path: /api/v1/auth/login
+  - path: /api/v1/sessions
     methods: [POST]
     service: identity
     auth: public
@@ -51,30 +52,37 @@ routes:
       requests: 5
       window: 1m
 
-  # Session refresh is a non-functional requirement, not a user story: a client
-  # renews its token without asking the user to log in again.
-  - path: /api/v1/auth/refresh
+  - path: /api/v1/sessions
+    methods: [DELETE]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/sessions/refresh
     methods: [POST]
     service: identity
     auth: public
     strip_prefix: /api/v1
-    rate_limit:
-      requests: 20
-      window: 1m
 
-  # TODO(CP2): password recovery (story 3) belongs here. The assignment
-  # requires the same per-IP and per-account limiting as login.
+  # TODO(CP2): password recovery (story 3) is not in api-gateway.yaml yet. The
+  # assignment requires it to carry the same per-IP/per-account limiting.
 
-  # --- Profile: view and edit (stories 4 and 5) ----------------------------
+  # --- Profile (stories 4 and 5) ---------------------------------------------
   - path: /api/v1/users/me
     methods: [GET, PATCH]
     service: identity
     auth: required
     strip_prefix: /api/v1
 
-  # --- Servers: create, leave (stories 6 and 9) ----------------------------
+  - path: /api/v1/users/me/avatar
+    methods: [PUT]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Servers (stories 6 and 9) ---------------------------------------------
   - path: /api/v1/servers
-    methods: [GET, POST]
+    methods: [POST]
     service: community
     auth: required
     strip_prefix: /api/v1
@@ -91,36 +99,49 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
-  # --- Invitations: generate and accept (stories 7 and 8) ------------------
+  # --- Invitations (stories 7 and 8) -----------------------------------------
   - path: /api/v1/servers/{serverId}/invites
     methods: [POST]
     service: community
     auth: required
     strip_prefix: /api/v1
+    # Not in the contract's 429s - our own choice, defense against invite spam.
     rate_limit:
       requests: 30
       window: 1m
 
-  - path: /api/v1/invites/{inviteCode}/accept
+  - path: /api/v1/servers/{serverId}/invites/{inviteId}
+    methods: [DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/invites/{code}
+    methods: [GET]
+    service: community
+    auth: public
+    strip_prefix: /api/v1
+
+  - path: /api/v1/invites/{code}
     methods: [POST]
     service: community
     auth: required
     strip_prefix: /api/v1
 
-  # --- Channels: create, edit, delete (stories 11, 12 and 13) --------------
+  # --- Channels (stories 11, 12 and 13) --------------------------------------
   - path: /api/v1/servers/{serverId}/channels
     methods: [GET, POST]
     service: community
     auth: required
     strip_prefix: /api/v1
 
-  - path: /api/v1/channels/{channelId}
+  - path: /api/v1/servers/{serverId}/channels/{channelId}
     methods: [PATCH, DELETE]
     service: community
     auth: required
     strip_prefix: /api/v1
 
-  # --- Messaging (story 15) ------------------------------------------------
+  # --- Messaging (story 15) ---------------------------------------------------
   - path: /api/v1/channels/{channelId}/messages
     methods: [GET]
     service: chat
