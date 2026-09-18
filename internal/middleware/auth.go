@@ -33,8 +33,7 @@ const (
 func StripIdentityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del(auth.HeaderUserID)
-		r.Header.Del(auth.HeaderUserEmail)
-		r.Header.Del(auth.HeaderUserRoles)
+		r.Header.Del(auth.HeaderUserRole)
 		next.ServeHTTP(w, r)
 	})
 }

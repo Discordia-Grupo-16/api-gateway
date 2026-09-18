@@ -142,15 +142,13 @@ func (h *Handler) rewrite(request *httputil.ProxyRequest) {
 	request.SetXForwarded()
 
 	// The identity is asserted by the gateway alone. The inbound copies of
-	// these headers were already dropped by the middleware.
+	// these headers were already dropped by the middleware. Both are required
+	// by identity/community/chat's XUserId/XUserRole parameters, and the
+	// verifier already rejected any token missing sub or role, so they are
+	// always set together on an authenticated request.
 	if claims, ok := auth.FromContext(request.In.Context()); ok {
 		outbound.Header.Set(auth.HeaderUserID, claims.Subject)
-		if claims.Email != "" {
-			outbound.Header.Set(auth.HeaderUserEmail, claims.Email)
-		}
-		if len(claims.Roles) > 0 {
-			outbound.Header.Set(auth.HeaderUserRoles, strings.Join(claims.Roles, ","))
-		}
+		outbound.Header.Set(auth.HeaderUserRole, claims.Role)
 	}
 }
 

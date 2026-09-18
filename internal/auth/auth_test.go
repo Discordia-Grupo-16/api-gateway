@@ -42,13 +42,14 @@ func sign(t *testing.T, method jwt.SigningMethod, key any, claims jwt.MapClaims)
 	return signed
 }
 
-// validClaims returns a claim set that passes every check.
+// validClaims returns a claim set matching JwtClaims in
+// ContratosOpenApi/identity.yaml: sub, role, iat and exp are all required.
 func validClaims() jwt.MapClaims {
 	return jwt.MapClaims{
-		"sub":   "user-1",
-		"email": "user@discordia.test",
-		"roles": []string{"member", "moderator"},
-		"exp":   jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		"sub":  "user-1",
+		"role": auth.RoleUser,
+		"iat":  jwt.NewNumericDate(time.Now()),
+		"exp":  jwt.NewNumericDate(time.Now().Add(time.Hour)),
 	}
 }
 
@@ -63,28 +64,28 @@ func TestVerifyAcceptsAValidToken(t *testing.T) {
 	if claims.Subject != "user-1" {
 		t.Errorf("Subject = %q, want %q", claims.Subject, "user-1")
 	}
-	if claims.Email != "user@discordia.test" {
-		t.Errorf("Email = %q, want the email claim", claims.Email)
+	if claims.Role != auth.RoleUser {
+		t.Errorf("Role = %q, want %q", claims.Role, auth.RoleUser)
 	}
-	if !claims.HasRole("moderator") {
-		t.Errorf("Roles = %#v, want the roles claim carried through", claims.Roles)
+	if claims.IsStaff() {
+		t.Error("IsStaff() = true for a plain user role")
 	}
 	if claims.ExpiresAt.IsZero() {
 		t.Error("ExpiresAt is zero, want the expiry of the token")
 	}
 }
 
-func TestVerifyMergesSingularAndPluralRoleClaims(t *testing.T) {
+func TestVerifyCarriesTheStaffRole(t *testing.T) {
 	claims := validClaims()
-	claims["role"] = "staff"
+	claims["role"] = auth.RoleStaff
 
 	verified, err := verifier(t, "", "").Verify(context.Background(), sign(t, jwt.SigningMethodHS256, []byte(secret), claims))
 	if err != nil {
 		t.Fatalf("Verify() = %v, want no error", err)
 	}
 
-	if !verified.HasRole("staff") || !verified.HasRole("member") {
-		t.Errorf("Roles = %#v, want both the singular and the plural claim", verified.Roles)
+	if !verified.IsStaff() {
+		t.Errorf("Role = %q, want IsStaff() to be true", verified.Role)
 	}
 }
 
@@ -98,6 +99,9 @@ func TestVerifyRejectsUntrustworthyTokens(t *testing.T) {
 	noSubject := validClaims()
 	delete(noSubject, "sub")
 
+	noRole := validClaims()
+	delete(noRole, "role")
+
 	tests := []struct {
 		name  string
 		token string
@@ -106,6 +110,7 @@ func TestVerifyRejectsUntrustworthyTokens(t *testing.T) {
 		{"signed with another secret", sign(t, jwt.SigningMethodHS256, []byte("another-secret-entirely"), validClaims())},
 		{"no expiry", sign(t, jwt.SigningMethodHS256, []byte(secret), noExpiry)},
 		{"no subject", sign(t, jwt.SigningMethodHS256, []byte(secret), noSubject)},
+		{"no role", sign(t, jwt.SigningMethodHS256, []byte(secret), noRole)},
 		{"unsigned", sign(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, validClaims())},
 		{"not a token at all", "clearly-not-a-jwt"},
 		{"empty", ""},

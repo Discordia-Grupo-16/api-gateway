@@ -8,68 +8,63 @@ package auth
 
 import (
 	"context"
-	"slices"
 	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
 
+// Roles the platform recognizes. Matches JwtClaims.role in
+// ContratosOpenApi/identity.yaml, which identity treats as a two-value enum,
+// independent of the per-server roles of the Roles y Permisos epic.
+const (
+	RoleUser  = "user"
+	RoleStaff = "staff"
+)
+
 // Headers used to forward the verified identity to upstream services.
 //
 // The gateway always overwrites them, so a client cannot forge an identity by
-// sending them itself.
+// sending them itself. Names and shape (singular role, no email) match
+// JwtClaims and the X-User-Id/X-User-Role parameters declared by identity,
+// community and chat in ContratosOpenApi/.
 const (
-	HeaderUserID    = "X-User-Id"
-	HeaderUserEmail = "X-User-Email"
-	HeaderUserRoles = "X-User-Roles"
+	HeaderUserID   = "X-User-Id"
+	HeaderUserRole = "X-User-Role"
 )
 
-// Claims is the verified identity extracted from an access token.
-//
-// The assignment requires a session token to carry the user identifier and the
-// role. PROVISIONAL: the exact claim names are pending agreement with the owner
-// of `identity` (INF-01); only `sub` and the standard registered claims are
-// assumed to be stable.
+// Claims is the verified identity extracted from an access token, matching
+// JwtClaims in ContratosOpenApi/identity.yaml: sub, role, iat and exp are all
+// required there, so a token missing any of them is rejected during
+// verification rather than reaching here with a zero value.
 type Claims struct {
 	// Subject is the user id, taken from the `sub` claim.
 	Subject string
-	// Email is taken from the `email` claim when present.
-	Email string
-	// Roles holds every role the token grants. A token may carry a single
-	// `role` or a `roles` array; both end up here.
-	Roles []string
+	// Role is the platform-wide role (RoleUser or RoleStaff), taken from the
+	// `role` claim. Independent of the per-server roles defined by the Roles
+	// y Permisos epic.
+	Role string
 	// ExpiresAt is the token expiry, used for observability only: expiry is
 	// already enforced during verification.
 	ExpiresAt time.Time
 }
 
-// HasRole reports whether the identity was granted the given role.
-func (c *Claims) HasRole(role string) bool {
-	return slices.Contains(c.Roles, role)
+// IsStaff reports whether the identity carries the platform-wide staff role.
+func (c *Claims) IsStaff() bool {
+	return c.Role == RoleStaff
 }
 
 // tokenClaims is the wire representation parsed out of the JWT payload.
-//
-// Both `role` and `roles` are accepted so the gateway keeps working whichever
-// shape `identity` settles on.
 type tokenClaims struct {
-	Email string   `json:"email,omitempty"`
-	Role  string   `json:"role,omitempty"`
-	Roles []string `json:"roles,omitempty"`
+	Role string `json:"role"`
 	jwt.RegisteredClaims
 }
 
-// toClaims converts the parsed payload into the gateway's identity type,
-// merging the singular and plural role claims into one list.
+// toClaims converts the parsed payload into the gateway's identity type.
 func (t tokenClaims) toClaims() *Claims {
 	claims := &Claims{
 		Subject: t.Subject,
-		Email:   t.Email,
-		Roles:   slices.Clone(t.Roles),
-	}
-	if t.Role != "" && !claims.HasRole(t.Role) {
-		claims.Roles = append(claims.Roles, t.Role)
+		Role:    t.Role,
 	}
 	if t.ExpiresAt != nil {
 		claims.ExpiresAt = t.ExpiresAt.Time

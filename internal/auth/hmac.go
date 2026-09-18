@@ -52,6 +52,12 @@ func (v *hmacVerifier) Verify(_ context.Context, token string) (*Claims, error) 
 	if parsed.Subject == "" {
 		return nil, fmt.Errorf("%w: the token carries no \"sub\" claim", ErrInvalidToken)
 	}
+	// JwtClaims (ContratosOpenApi/identity.yaml) requires role: community and
+	// chat authorize backoffice-only endpoints against X-User-Role, so a
+	// token missing it must never reach them as if it were an ordinary user.
+	if parsed.Role == "" {
+		return nil, fmt.Errorf("%w: the token carries no \"role\" claim", ErrInvalidToken)
+	}
 	return parsed.toClaims(), nil
 }
 

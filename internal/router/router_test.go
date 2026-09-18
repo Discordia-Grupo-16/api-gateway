@@ -50,7 +50,7 @@ type upstreamCall struct {
 	path      string
 	query     string
 	userID    string
-	roles     string
+	role      string
 	requestID string
 }
 
@@ -67,7 +67,7 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 			path:      r.URL.Path,
 			query:     r.URL.RawQuery,
 			userID:    r.Header.Get(auth.HeaderUserID),
-			roles:     r.Header.Get(auth.HeaderUserRoles),
+			role:      r.Header.Get(auth.HeaderUserRole),
 			requestID: r.Header.Get(observability.RequestIDHeader),
 		}
 		mu.Unlock()
@@ -89,11 +89,10 @@ func signedToken(t *testing.T, subject string, expiry time.Duration) string {
 	t.Helper()
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":   subject,
-		"email": "user@discordia.test",
-		"role":  "member",
-		"exp":   jwt.NewNumericDate(time.Now().Add(expiry)),
-		"iat":   jwt.NewNumericDate(time.Now()),
+		"sub":  subject,
+		"role": auth.RoleUser,
+		"exp":  jwt.NewNumericDate(time.Now().Add(expiry)),
+		"iat":  jwt.NewNumericDate(time.Now()),
 	})
 
 	signed, err := token.SignedString([]byte(testSecret))
@@ -267,8 +266,8 @@ func TestProtectedRouteForwardsVerifiedIdentity(t *testing.T) {
 	if call := lastCall(); call.userID != "user-42" {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
 	}
-	if call := lastCall(); call.roles != "member" {
-		t.Errorf("upstream X-User-Roles = %q, want %q: a singular `role` claim must be forwarded", call.roles, "member")
+	if call := lastCall(); call.role != auth.RoleUser {
+		t.Errorf("upstream X-User-Role = %q, want %q", call.role, auth.RoleUser)
 	}
 }
 
