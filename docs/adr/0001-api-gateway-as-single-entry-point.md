@@ -62,15 +62,18 @@ environment is not.
 
 ### The gateway is the only component that asserts identity
 
-It verifies the JWT and forwards the result as `X-User-Id`, `X-User-Email` and
-`X-User-Roles`. Those headers are **stripped from every inbound request**,
-public routes included, so a client cannot forge them.
+It verifies the JWT and forwards the result as `X-User-Id` and `X-User-Role`,
+matching the `XUserId`/`XUserRole` parameters identity, community and chat
+declare in `ContratosOpenApi/`. Those headers are **stripped from every
+inbound request**, public routes included, so a client cannot forge them.
 
 Verification pins the accepted algorithm, which is what makes `alg: none` and
-algorithm-confusion attacks impossible; it requires an expiry and a non-empty
-`sub`. CP1 uses HS256 with a secret shared with `identity`; the `Verifier`
-interface exists so the move to RS256/JWKS in CP2 is an implementation change,
-not a redesign.
+algorithm-confusion attacks impossible; it requires an expiry, a non-empty
+`sub` and a non-empty `role` (`JwtClaims` in `identity.yaml` requires both,
+and community/chat authorize backoffice-only endpoints against `X-User-Role`).
+CP1 uses HS256 with a secret shared with `identity`; the `Verifier` interface
+exists so the move to RS256/JWKS in CP2 is an implementation change, not a
+redesign.
 
 WebSocket routes additionally accept the token as `?access_token=`, because the
 browser WebSocket API cannot set request headers. The parameter is removed
@@ -205,8 +208,12 @@ latency to every single user-facing call. The diagram should be corrected.
 - HS256 means `identity` and the gateway share a secret. That does not scale past
   one trusted issuer and blocks key rotation without a coordinated redeploy;
   RS256 with JWKS is planned for CP2.
-- The route table has to be reconciled with the OpenAPI contracts from INF-01.
-  It is provisional until then.
+- `configs/routes.yaml` now mirrors `ContratosOpenApi/api-gateway.yaml`
+  (INF-01), so it needs updating whenever that contract changes - password
+  recovery (story 3), for one, isn't in it yet.
+- `go.mod` pins the Pub/Sub client (INF-06) to a commit on
+  `feat/inf-06-pubsub-client` rather than a tagged release: `main` on that
+  repository is still the empty template. Bump the pin once it merges.
 
 ### What would make us revisit this
 

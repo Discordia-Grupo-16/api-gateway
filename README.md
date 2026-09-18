@@ -108,7 +108,7 @@ TOKEN=$(docker run --rm -e S=local-development-secret-change-me python:3-alpine 
 import base64, hmac, hashlib, json, os, time
 b = lambda d: base64.urlsafe_b64encode(d).rstrip(b"=").decode()
 h = b(json.dumps({"alg":"HS256","typ":"JWT"},separators=(",",":")).encode())
-p = b(json.dumps({"sub":"user-42","email":"me@discordia.test","role":"member",
+p = b(json.dumps({"sub":"user-42","role":"user","iat":int(time.time()),
                   "exp":int(time.time())+3600},separators=(",",":")).encode())
 s = b(hmac.new(os.environ["S"].encode(), f"{h}.{p}".encode(), hashlib.sha256).digest())
 print(f"{h}.{p}.{s}")')
@@ -117,8 +117,9 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/v1/users/me | jq '{
 ```
 
 The echo upstream reports back `path: /users/me` — the `/api/v1` prefix was
-stripped — and the `x-user-id`, `x-user-email` and `x-user-roles` headers the
-gateway derived from the verified token.
+stripped — and the `x-user-id` and `x-user-role` headers the gateway derived
+from the verified token, matching the `X-User-Id`/`X-User-Role` parameters
+identity, community and chat declare in `ContratosOpenApi/`.
 
 ```bash
 make logs        # follow the structured logs
@@ -151,7 +152,7 @@ that matter most:
 | `CORS_ALLOWED_ORIGINS` | — | Comma separated; a browser origin not listed is refused |
 | `RATE_LIMIT_REQUESTS` / `_WINDOW` | `300` / `1m` | The global allowance |
 | `TRUST_PROXY_HEADERS` | `false` | Only enable behind a load balancer that sets `X-Forwarded-For` |
-| `BUS_DRIVER` | `log` | `noop`, `log`, or `rabbitmq` once INF-06 lands |
+| `BUS_DRIVER` | `log` | `noop`, `log`, or `rabbitmq` (github.com/Discordia-Grupo-16/pubsub) |
 
 The gateway **validates its configuration at startup and reports every problem
 at once**, so a bad deployment fails immediately with a complete diagnosis
@@ -289,8 +290,7 @@ Tracked so nothing here is mistaken for finished:
 
 | What | Blocked on | Notes |
 | --- | --- | --- |
-| Real API paths | **INF-01** (OpenAPI contracts) | `configs/routes.yaml` is provisional; it covers the CP1 critical path |
-| RabbitMQ publisher | **INF-06** (shared Pub/Sub client) | The `Publisher` interface is in place; `BUS_DRIVER=rabbitmq` refuses to start until then |
-| JWT claim names | Owner of `identity` | Both `role` and `roles` are accepted in the meantime |
+| Bump the pubsub dependency to a tagged version | INF-06 merging to `main` | `go.mod` pins a commit on `feat/inf-06-pubsub-client`; that branch has the real client, `main` is still the empty template |
+| Password recovery route | INF-01 adding it to `api-gateway.yaml` | Needs the same per-IP/per-account rate limit as login |
 | Distributed rate limiting | **INF-16** (cloud deployment) | The in-memory limiter only constrains one instance — see the ADR |
 | RS256 / JWKS | CP2 | The verifier is pluggable; the RS256 path refuses to start rather than pass tokens through |

@@ -29,6 +29,14 @@ services:
       JWT_ISSUER: ""
       JWT_AUDIENCE: ""
       CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:3000"
+      # log stays the default even though INF-06 exists: the gateway's core
+      # job (routing, auth, rate limiting) does not depend on the bus, so
+      # requiring a broker to `docker compose up` would be a needless
+      # dependency for anyone just trying the gateway out. To publish to the
+      # rabbitmq service below instead, set:
+      #   BUS_DRIVER: rabbitmq
+      #   SERVICE_NAME: api-gateway
+      #   RABBITMQ_URL: amqp://discordia:discordia@rabbitmq:5672/
       BUS_DRIVER: log
       # Every upstream points at the echo service until the real ones exist.
       UPSTREAM_IDENTITY_URL: http://echo-upstream:8080
@@ -56,8 +64,9 @@ services:
     expose:
       - "8080"
 
-  # Present so the gateway can be pointed at a real broker as soon as the
-  # shared Pub/Sub client (INF-06) lands. Until then BUS_DRIVER=log is enough.
+  # Available for BUS_DRIVER=rabbitmq (see the comment on api-gateway above).
+  # The gateway does not need this service to route or authenticate a single
+  # request; it only exists to try the real publisher locally.
   rabbitmq:
     image: rabbitmq:4-management-alpine
     ports:
