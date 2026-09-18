@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/auth"
+	"github.com/Discordia-Grupo-16/api-gateway/internal/bus"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/observability"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
@@ -474,6 +476,45 @@ func TestGlobalRateLimitAppliesToEveryRoute(t *testing.T) {
 func TestRouterRejectsMissingVerifier(t *testing.T) {
 	if _, err := router.New(router.Dependencies{Logger: zerolog.Nop()}); err == nil {
 		t.Fatal("building a gateway without a verifier must fail rather than serve traffic unprotected")
+	}
+}
+
+func TestShippedRouteTableMounts(t *testing.T) {
+	// config.LoadRouteTable only proves the YAML parses and is internally
+	// consistent; chi can still panic at registration time on a pattern it
+	// considers ambiguous (e.g. conflicting wildcards). Building a real
+	// gateway from the committed table is what catches that class of bug in
+	// CI instead of on the next `docker compose up`.
+	for _, service := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+service+"_URL", "http://"+strings.ToLower(service)+":8000")
+	}
+
+	routes, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	verifier, err := auth.NewVerifier(config.JWT{Algorithm: config.AlgHS256, Secret: "test-secret"})
+	if err != nil {
+		t.Fatalf("building the verifier: %v", err)
+	}
+
+	gateway, err := router.New(router.Dependencies{
+		Config:    config.Config{RateLimit: config.RateLimit{Enabled: false}},
+		Routes:    routes,
+		Verifier:  verifier,
+		Publisher: bus.NoopPublisher{},
+		Logger:    zerolog.Nop(),
+	})
+	if err != nil {
+		t.Fatalf("router.New() = %v, want the committed table to mount cleanly", err)
+	}
+	defer gateway.Close()
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/livez", nil))
+	if recorder.Code != http.StatusOK {
+		t.Errorf("/livez status = %d, want 200 once the shipped table is mounted", recorder.Code)
 	}
 }
 
