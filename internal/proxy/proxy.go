@@ -21,10 +21,9 @@ import (
 	"github.com/Discordia-Grupo-16/api-gateway/internal/observability"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/resilience"
+	"github.com/Discordia-Grupo-16/pubsub"
+	"github.com/google/uuid"
 )
-
-// eventVersion is the schema version of the events this package publishes.
-const eventVersion = 1
 
 // publishTimeout bounds the asynchronous publish of a route event.
 const publishTimeout = 5 * time.Second
@@ -176,18 +175,34 @@ func (h *Handler) recordResponse(response *http.Response) error {
 // An event is an audit trail, not part of the user's operation: losing one
 // must never stop somebody from logging in.
 func (h *Handler) publish(ctx context.Context, method string, status int) {
-	event := bus.NewEnvelope(h.route.Publish, eventVersion, map[string]any{
+	logger := observability.Logger(ctx)
+
+	data := map[string]any{
 		"method":  method,
 		"path":    h.route.Path,
 		"service": h.route.Service,
 		"status":  status,
-	})
-	event.CorrelationID = observability.RequestID(ctx)
+	}
 	if claims, ok := auth.FromContext(ctx); ok {
-		event.Subject = claims.Subject
+		data["userId"] = claims.Subject
 	}
 
-	logger := observability.Logger(ctx)
+	opts := []pubsub.EnvelopeOption{}
+	// The bus envelope requires correlationId to be a UUID (INF-02); the
+	// gateway's own request id only has to be a printable token, so a
+	// client-supplied non-UUID X-Request-ID is left out here rather than
+	// rejected by NewEnvelope below - the request still succeeds, only the
+	// cross-service trace link for this one event is lost.
+	if requestID := observability.RequestID(ctx); isUUID(requestID) {
+		opts = append(opts, pubsub.WithCorrelationID(requestID))
+	}
+
+	event, err := pubsub.NewEnvelope(h.route.Publish, bus.Producer, data, opts...)
+	if err != nil {
+		logger.Error().Err(err).Str("event_type", h.route.Publish).Msg("building route event")
+		return
+	}
+
 	// The request context is cancelled as soon as the response is written, so
 	// publishing continues on a detached one with its own deadline.
 	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishTimeout)
@@ -195,9 +210,16 @@ func (h *Handler) publish(ctx context.Context, method string, status int) {
 	go func() {
 		defer cancel()
 		if err := h.publisher.Publish(detached, event); err != nil {
-			logger.Error().Err(err).Str("event_type", event.Type).Msg("publishing route event")
+			logger.Error().Err(err).Str("event_type", event.EventType).Msg("publishing route event")
 		}
 	}()
+}
+
+// isUUID reports whether id parses as a UUID, which INF-02 requires of a
+// bus envelope's correlationId.
+func isUUID(id string) bool {
+	_, err := uuid.Parse(id)
+	return err == nil
 }
 
 // handleError maps an upstream failure onto an RFC 7807 response.

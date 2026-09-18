@@ -1,50 +1,27 @@
 package bus_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/bus"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
+	"github.com/Discordia-Grupo-16/pubsub"
 	"github.com/rs/zerolog"
 )
 
-func TestNewEnvelopeFillsTheIdempotencyKeyAndTimestamp(t *testing.T) {
-	first := bus.NewEnvelope("gateway.auth.login.attempted", 1, map[string]any{"status": 200})
-	second := bus.NewEnvelope("gateway.auth.login.attempted", 1, nil)
+// event builds a valid envelope for the tests in this file. Envelope
+// construction itself - naming, UUIDs, versioning - is pubsub's own contract
+// and is tested there; this package only tests what it adds on top.
+func event(t *testing.T) pubsub.Envelope {
+	t.Helper()
 
-	if first.ID == "" || first.ID == second.ID {
-		t.Errorf("event ids = %q and %q, want a distinct key per event so consumers can deduplicate", first.ID, second.ID)
-	}
-	if first.OccurredAt.IsZero() || first.OccurredAt.Location().String() != "UTC" {
-		t.Errorf("OccurredAt = %v, want a UTC timestamp", first.OccurredAt)
-	}
-	if first.Source != bus.Source {
-		t.Errorf("Source = %q, want %q", first.Source, bus.Source)
-	}
-	if first.Version != 1 {
-		t.Errorf("Version = %d, want the declared schema version", first.Version)
-	}
-}
-
-func TestEnvelopeSerialisesWithTheAgreedFieldNames(t *testing.T) {
-	event := bus.NewEnvelope("gateway.auth.login.attempted", 1, map[string]any{"status": 200})
-	event.CorrelationID = "req-1"
-	event.Subject = "user-1"
-
-	encoded, err := json.Marshal(event)
+	built, err := pubsub.NewEnvelope("api-gateway.test.happened", bus.Producer, map[string]any{"status": 200})
 	if err != nil {
-		t.Fatalf("marshalling the envelope: %v", err)
+		t.Fatalf("building the fixture envelope: %v", err)
 	}
-
-	for _, field := range []string{"eventId", "type", "version", "source", "occurredAt", "correlationId", "subject", "data"} {
-		if !strings.Contains(string(encoded), `"`+field+`"`) {
-			t.Errorf("envelope is missing the %q member: %s", field, encoded)
-		}
-	}
+	return built
 }
 
 func TestNewSelectsTheConfiguredDriver(t *testing.T) {
@@ -54,24 +31,31 @@ func TestNewSelectsTheConfiguredDriver(t *testing.T) {
 	}{
 		{config.BusNoop, true},
 		{config.BusLog, true},
-		{config.BusRabbitMQ, false}, // pending the shared client (INF-06)
 		{"kafka", false},
 	}
 
 	for _, test := range tests {
 		t.Run(test.driver, func(t *testing.T) {
-			publisher, err := bus.New(config.Bus{Driver: test.driver}, zerolog.Nop())
+			publisher, err := bus.New(context.Background(), test.driver, zerolog.Nop())
 
 			if test.wantOK != (err == nil) {
 				t.Fatalf("New(%q) error = %v, want ok=%v", test.driver, err, test.wantOK)
 			}
 			if err == nil {
 				defer publisher.Close()
-				if pingErr := publisher.Ping(context.Background()); pingErr != nil {
-					t.Errorf("Ping() = %v, want no error", pingErr)
-				}
 			}
 		})
+	}
+}
+
+func TestRabbitMQDriverFailsFastWithoutAServiceName(t *testing.T) {
+	// pubsub.LoadConfig requires SERVICE_NAME and validates before ever
+	// dialing, so this is deterministic without a broker: a gateway
+	// misconfigured this way must never look like it started successfully.
+	t.Setenv("SERVICE_NAME", "")
+
+	if _, err := bus.New(context.Background(), config.BusRabbitMQ, zerolog.Nop()); err == nil {
+		t.Fatal("New(rabbitmq) = nil, want it to reject a missing SERVICE_NAME before connecting")
 	}
 }
 
@@ -79,25 +63,24 @@ func TestNoopPublisherDiscardsEvents(t *testing.T) {
 	publisher := bus.NoopPublisher{}
 	defer publisher.Close()
 
-	if err := publisher.Publish(context.Background(), bus.NewEnvelope("any.event", 1, nil)); err != nil {
+	if err := publisher.Publish(context.Background(), event(t)); err != nil {
 		t.Fatalf("Publish() = %v, want no error", err)
 	}
 }
 
 func TestLogPublisherRecordsTheEvent(t *testing.T) {
-	var sink bytes.Buffer
+	var sink strings.Builder
 	publisher := bus.NewLogPublisher(zerolog.New(&sink))
 	defer publisher.Close()
 
-	event := bus.NewEnvelope("gateway.auth.login.attempted", 1, map[string]any{"status": 200})
-	event.CorrelationID = "req-1"
+	built := event(t)
 
-	if err := publisher.Publish(context.Background(), event); err != nil {
+	if err := publisher.Publish(context.Background(), built); err != nil {
 		t.Fatalf("Publish() = %v, want no error", err)
 	}
 
 	logged := sink.String()
-	for _, want := range []string{event.ID, event.Type, "req-1"} {
+	for _, want := range []string{built.EventID, built.EventType, built.CorrelationID} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("log line %q does not mention %q", logged, want)
 		}

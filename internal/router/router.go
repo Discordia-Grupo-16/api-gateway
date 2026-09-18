@@ -3,7 +3,6 @@
 package router
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 
@@ -111,7 +110,11 @@ func New(deps Dependencies) (*Gateway, error) {
 	}
 
 	root.Get(pathLive, health.Live)
-	root.Get(pathReady, health.Ready(readinessChecks(deps.Publisher), gateway.upstreams))
+	// The gateway has no dependency that gates readiness: the route table is
+	// already loaded by the time this handler is reachable, and the bus is
+	// fire-and-forget, so a broker outage must not pull the gateway out of
+	// rotation while it can still route and authenticate every request.
+	root.Get(pathReady, health.Ready(nil, gateway.upstreams))
 
 	if err := gateway.mount(root, deps); err != nil {
 		return nil, err
@@ -197,14 +200,4 @@ func (g *Gateway) routeMiddleware(route config.Route, deps Dependencies) []func(
 	}
 
 	return chain
-}
-
-// readinessChecks lists the dependencies the gateway itself cannot work without.
-func readinessChecks(publisher bus.Publisher) []health.Dependency {
-	return []health.Dependency{{
-		Name: "bus",
-		Probe: func(ctx context.Context) error {
-			return publisher.Ping(ctx)
-		},
-	}}
 }

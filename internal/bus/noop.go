@@ -3,6 +3,7 @@ package bus
 import (
 	"context"
 
+	"github.com/Discordia-Grupo-16/pubsub"
 	"github.com/rs/zerolog"
 )
 
@@ -13,10 +14,7 @@ import (
 type NoopPublisher struct{}
 
 // Publish discards the event.
-func (NoopPublisher) Publish(context.Context, Envelope) error { return nil }
-
-// Ping always succeeds: there is no broker to reach.
-func (NoopPublisher) Ping(context.Context) error { return nil }
+func (NoopPublisher) Publish(context.Context, pubsub.Envelope) error { return nil }
 
 // Close does nothing.
 func (NoopPublisher) Close() error { return nil }
@@ -24,7 +22,7 @@ func (NoopPublisher) Close() error { return nil }
 // LogPublisher writes each event to the log instead of sending it to a broker.
 //
 // It is the local development default: the team can see exactly which events
-// the gateway would emit, and inspect their shape, before INF-06 exists.
+// the gateway would emit, and inspect their shape, without a broker running.
 type LogPublisher struct {
 	logger zerolog.Logger
 }
@@ -35,19 +33,16 @@ func NewLogPublisher(logger zerolog.Logger) *LogPublisher {
 }
 
 // Publish records the event in the log.
-func (p *LogPublisher) Publish(_ context.Context, event Envelope) error {
+func (p *LogPublisher) Publish(_ context.Context, event pubsub.Envelope) error {
 	p.logger.Info().
-		Str("event_id", event.ID).
-		Str("event_type", event.Type).
-		Int("event_version", event.Version).
+		Str("event_id", event.EventID).
+		Str("event_type", event.EventType).
+		Int("event_version", event.EventVersion).
 		Str("correlation_id", event.CorrelationID).
-		Interface("data", event.Data).
+		RawJSON("data", event.Data).
 		Msg("event published to the bus (log driver)")
 	return nil
 }
-
-// Ping always succeeds: the log is always reachable.
-func (p *LogPublisher) Ping(context.Context) error { return nil }
 
 // Close does nothing.
 func (p *LogPublisher) Close() error { return nil }

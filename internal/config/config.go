@@ -77,11 +77,14 @@ type CORS struct {
 	AllowedOrigins []string
 }
 
-// Bus holds the settings of the Pub/Sub publisher.
+// Bus selects how the gateway talks to the Pub/Sub broker.
+//
+// It holds no URL or exchange: those are the shared client's own contract
+// (INF-06) - RABBITMQ_URL, RABBITMQ_EXCHANGE, SERVICE_NAME and friends - read
+// directly by pubsub.LoadConfig so every one of the eight services is
+// configured from the exact same variable names.
 type Bus struct {
-	Driver   string
-	URL      string
-	Exchange string
+	Driver string
 }
 
 // Addr returns the "host:port" the HTTP server must listen on.
@@ -120,9 +123,7 @@ func Load() (Config, error) {
 			AllowedOrigins: list("CORS_ALLOWED_ORIGINS"),
 		},
 		Bus: Bus{
-			Driver:   strings.ToLower(env("BUS_DRIVER", BusLog)),
-			URL:      env("BUS_URL", ""),
-			Exchange: env("BUS_EXCHANGE", "discordia.events"),
+			Driver: strings.ToLower(env("BUS_DRIVER", BusLog)),
 		},
 		RateLimit: RateLimit{
 			Enabled:  boolean("RATE_LIMIT_ENABLED", true),
@@ -183,11 +184,11 @@ func (c Config) validate() error {
 	}
 
 	switch c.Bus.Driver {
-	case BusNoop, BusLog:
-	case BusRabbitMQ:
-		if c.Bus.URL == "" {
-			problems = append(problems, errors.New("BUS_URL is required when BUS_DRIVER is rabbitmq"))
-		}
+	case BusNoop, BusLog, BusRabbitMQ:
+		// BUS_DRIVER=rabbitmq defers to pubsub.LoadConfig for its own
+		// variables (RABBITMQ_URL, SERVICE_NAME, ...), validated when the
+		// publisher connects, not here: duplicating that validation would
+		// drift the moment INF-06 adds a variable.
 	default:
 		problems = append(problems, fmt.Errorf(
 			"BUS_DRIVER must be one of %q, %q, %q; got %q", BusNoop, BusLog, BusRabbitMQ, c.Bus.Driver))

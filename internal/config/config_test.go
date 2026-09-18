@@ -148,10 +148,18 @@ func TestJWKSURLIsRequiredForRS256(t *testing.T) {
 	}
 }
 
-func TestRabbitMQDriverRequiresURL(t *testing.T) {
+func TestRabbitMQDriverIsAcceptedWithoutItsOwnVariables(t *testing.T) {
+	// BUS_DRIVER=rabbitmq defers to the shared pub/sub client's own config
+	// (RABBITMQ_URL, SERVICE_NAME, ...), validated when bus.New actually
+	// connects. Duplicating that validation here would drift the moment
+	// INF-06 adds a variable, so this layer only checks the driver name.
 	setEnv(t, map[string]string{"JWT_SECRET": "secret", "BUS_DRIVER": "rabbitmq"})
 
-	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "BUS_URL") {
-		t.Fatalf("Load() = %v, want it to demand BUS_URL", err)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() = %v, want rabbitmq accepted at this layer", err)
+	}
+	if cfg.Bus.Driver != config.BusRabbitMQ {
+		t.Errorf("Bus.Driver = %q, want %q", cfg.Bus.Driver, config.BusRabbitMQ)
 	}
 }

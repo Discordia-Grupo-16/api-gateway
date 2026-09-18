@@ -28,6 +28,10 @@ import (
 // which is what closes the door on slowloris style connections.
 const readHeaderTimeout = 10 * time.Second
 
+// busConnectTimeout bounds the initial connection to the broker. It only
+// applies to BUS_DRIVER=rabbitmq; noop and log never touch the network.
+const busConnectTimeout = 10 * time.Second
+
 // probeTimeout bounds the self health check.
 const probeTimeout = 2 * time.Second
 
@@ -114,7 +118,10 @@ func run() error {
 		return fmt.Errorf("building the token verifier: %w", err)
 	}
 
-	publisher, err := bus.New(cfg.Bus, logger)
+	busCtx, cancelBus := context.WithTimeout(context.Background(), busConnectTimeout)
+	defer cancelBus()
+
+	publisher, err := bus.New(busCtx, cfg.Bus.Driver, logger)
 	if err != nil {
 		return fmt.Errorf("building the event publisher: %w", err)
 	}

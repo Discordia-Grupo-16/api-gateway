@@ -36,7 +36,7 @@ routes:
     service: identity
     auth: public
     strip_prefix: /api/v1
-    publish: gateway.auth.register.attempted
+    publish: api-gateway.registration.attempted
     rate_limit:
       requests: 5
       window: 1m
@@ -46,7 +46,7 @@ routes:
     service: identity
     auth: public
     strip_prefix: /api/v1
-    publish: gateway.auth.login.attempted
+    publish: api-gateway.login.attempted
     rate_limit:
       requests: 5
       window: 1m

@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/auth"
-	"github.com/Discordia-Grupo-16/api-gateway/internal/bus"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/observability"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/router"
+	"github.com/Discordia-Grupo-16/pubsub"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/rs/zerolog"
 )
@@ -27,23 +27,22 @@ const testSecret = "a-test-secret-that-is-long-enough"
 // recordingPublisher captures the events the gateway emits.
 type recordingPublisher struct {
 	mu     sync.Mutex
-	events []bus.Envelope
+	events []pubsub.Envelope
 }
 
-func (p *recordingPublisher) Publish(_ context.Context, event bus.Envelope) error {
+func (p *recordingPublisher) Publish(_ context.Context, event pubsub.Envelope) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.events = append(p.events, event)
 	return nil
 }
 
-func (p *recordingPublisher) Ping(context.Context) error { return nil }
-func (p *recordingPublisher) Close() error               { return nil }
+func (p *recordingPublisher) Close() error { return nil }
 
-func (p *recordingPublisher) collected() []bus.Envelope {
+func (p *recordingPublisher) collected() []pubsub.Envelope {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]bus.Envelope(nil), p.events...)
+	return append([]pubsub.Envelope(nil), p.events...)
 }
 
 // upstreamCall is what a fake upstream service saw.
@@ -159,7 +158,7 @@ func publicRoute() config.Route {
 		Service:     "identity",
 		Auth:        config.AuthPublic,
 		StripPrefix: "/api/v1",
-		Publish:     "gateway.auth.login.attempted",
+		Publish:     "api-gateway.login.attempted",
 	}
 }
 
@@ -227,10 +226,10 @@ func TestPublicRouteReachesUpstreamWithoutToken(t *testing.T) {
 	waitFor(t, func() bool { return len(publisher.collected()) == 1 })
 
 	event := publisher.collected()[0]
-	if event.Type != "gateway.auth.login.attempted" {
-		t.Errorf("event type = %q, want the one declared on the route", event.Type)
+	if event.EventType != "api-gateway.login.attempted" {
+		t.Errorf("event type = %q, want the one declared on the route", event.EventType)
 	}
-	if event.ID == "" || event.OccurredAt.IsZero() {
+	if event.EventID == "" || event.OccurredAt.IsZero() {
 		t.Errorf("event is missing its idempotency key or timestamp: %+v", event)
 	}
 	if event.CorrelationID != call.requestID {
@@ -410,8 +409,10 @@ func TestMonitoringEndpointsHaveDistinctSemantics(t *testing.T) {
 	if body.Status != "ready" {
 		t.Errorf("readiness status = %q, want %q", body.Status, "ready")
 	}
-	if body.Checks["bus"] != "ok" {
-		t.Errorf("readiness must report on the bus dependency, got %+v", body.Checks)
+	// The bus is fire-and-forget audit, not a dependency the gateway needs to
+	// route and authenticate: a broker outage must never make /readyz fail.
+	if len(body.Checks) != 0 {
+		t.Errorf("readiness checks = %+v, want none: the gateway has no dependency that gates it", body.Checks)
 	}
 	if body.Upstreams["identity"] != "closed" {
 		t.Errorf("readiness must report upstream breaker states, got %+v", body.Upstreams)
