@@ -15,41 +15,36 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// maxRequestIDLength bounds an id accepted from a client.
-const maxRequestIDLength = 64
-
-// RequestID gives every request a correlation id, reusing the incoming one when
-// the client already provides a sane value and generating one otherwise.
+// CorrelationID gives every request the correlation id ADR-0009 requires: a
+// UUID the gateway generates, propagated to the upstream service and echoed
+// back to the client. Services copy it into the `correlationId` of every event
+// that derives from the request.
 //
-// The id is stored in the context, echoed back to the client and later
-// forwarded to the upstream service, so a single call can be traced end to end
-// across the whole system.
-func RequestID(next http.Handler) http.Handler {
+// An incoming header is only reused when it already is a well formed UUID.
+// That keeps a trace started elsewhere intact while guaranteeing the shape the
+// event envelope demands - and it is also what stops a client from forging log
+// entries, since a UUID cannot carry a newline.
+func CorrelationID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := sanitizeRequestID(r.Header.Get(observability.RequestIDHeader))
+		id := canonicalUUID(r.Header.Get(observability.CorrelationIDHeader))
 		if id == "" {
 			id = uuid.NewString()
 		}
 
-		r.Header.Set(observability.RequestIDHeader, id)
-		w.Header().Set(observability.RequestIDHeader, id)
+		r.Header.Set(observability.CorrelationIDHeader, id)
+		w.Header().Set(observability.CorrelationIDHeader, id)
 
-		next.ServeHTTP(w, r.WithContext(observability.WithRequestID(r.Context(), id)))
+		next.ServeHTTP(w, r.WithContext(observability.WithCorrelationID(r.Context(), id)))
 	})
 }
 
-// sanitizeRequestID accepts only short, printable, non-whitespace ids. Anything
-// else is discarded so a client cannot forge log entries through this header.
-func sanitizeRequestID(id string) string {
-	if len(id) == 0 || len(id) > maxRequestIDLength {
+// canonicalUUID returns id in canonical form, or "" when it is not a UUID.
+func canonicalUUID(id string) string {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
 		return ""
 	}
-	for _, char := range id {
-		if char <= ' ' || char > '~' {
-			return ""
-		}
-	}
-	return id
+	return parsed.String()
 }
 
 // InjectLogger attaches a request scoped logger, tagged with the correlation
@@ -58,7 +53,7 @@ func InjectLogger(logger zerolog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
-			scoped := logger.With().Str("request_id", observability.RequestID(ctx)).Logger()
+			scoped := logger.With().Str("correlation_id", observability.CorrelationID(ctx)).Logger()
 			next.ServeHTTP(w, r.WithContext(observability.WithLogger(ctx, scoped)))
 		})
 	}

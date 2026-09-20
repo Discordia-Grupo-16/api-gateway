@@ -46,7 +46,7 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 			query:     r.URL.RawQuery,
 			userID:    r.Header.Get(auth.HeaderUserID),
 			role:      r.Header.Get(auth.HeaderUserRole),
-			requestID: r.Header.Get(observability.RequestIDHeader),
+			requestID: r.Header.Get(observability.CorrelationIDHeader),
 		}
 		mu.Unlock()
 

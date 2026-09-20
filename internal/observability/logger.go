@@ -12,16 +12,18 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// RequestIDHeader is the header the gateway reads an incoming correlation id
-// from, and the one it sets on both the upstream request and the client
-// response. Downstream services are expected to propagate it unchanged.
-const RequestIDHeader = "X-Request-ID"
+// CorrelationIDHeader is the header the gateway sets on both the upstream
+// request and the client response, named as ADR-0009 §4 requires. Services
+// copy its value into the `correlationId` of every event that derives from
+// the request, which is what makes one user action traceable across all eight
+// of them.
+const CorrelationIDHeader = "X-Correlation-Id"
 
 // contextKey is unexported so no other package can collide with our keys.
 type contextKey int
 
 const (
-	requestIDKey contextKey = iota
+	correlationIDKey contextKey = iota
 	loggerKey
 )
 
@@ -44,14 +46,15 @@ func NewLogger(level, environment string, out io.Writer) zerolog.Logger {
 	return zerolog.New(out).Level(parsed).With().Timestamp().Str("service", "api-gateway").Logger()
 }
 
-// WithRequestID returns a copy of ctx carrying the given correlation id.
-func WithRequestID(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, requestIDKey, id)
+// WithCorrelationID returns a copy of ctx carrying the given correlation id.
+func WithCorrelationID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, correlationIDKey, id)
 }
 
-// RequestID returns the correlation id stored in ctx, or "" when there is none.
-func RequestID(ctx context.Context) string {
-	id, _ := ctx.Value(requestIDKey).(string)
+// CorrelationID returns the correlation id stored in ctx, or "" when there is
+// none.
+func CorrelationID(ctx context.Context) string {
+	id, _ := ctx.Value(correlationIDKey).(string)
 	return id
 }
 

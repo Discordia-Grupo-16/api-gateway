@@ -56,14 +56,14 @@ func TestDevelopmentUsesTheConsoleWriter(t *testing.T) {
 	}
 }
 
-func TestRequestIDTravelsThroughTheContext(t *testing.T) {
-	if got := observability.RequestID(context.Background()); got != "" {
-		t.Errorf("RequestID() = %q on a bare context, want empty", got)
+func TestCorrelationIDTravelsThroughTheContext(t *testing.T) {
+	if got := observability.CorrelationID(context.Background()); got != "" {
+		t.Errorf("CorrelationID() = %q on a bare context, want empty", got)
 	}
 
-	ctx := observability.WithRequestID(context.Background(), "req-1")
-	if got := observability.RequestID(ctx); got != "req-1" {
-		t.Errorf("RequestID() = %q, want %q", got, "req-1")
+	ctx := observability.WithCorrelationID(context.Background(), "req-1")
+	if got := observability.CorrelationID(ctx); got != "req-1" {
+		t.Errorf("CorrelationID() = %q, want %q", got, "req-1")
 	}
 }
 

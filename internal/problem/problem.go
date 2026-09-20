@@ -18,15 +18,15 @@ const (
 	TypeBlank = "about:blank"
 )
 
-// Details is the RFC 7807 payload. RequestID is an extension member that lets a
-// client report an error the team can find in the gateway logs.
+// Details is the RFC 7807 payload. CorrelationID is an extension member that
+// lets a client report an error the team can find in the gateway logs.
 type Details struct {
-	Type      string `json:"type"`
-	Title     string `json:"title"`
-	Status    int    `json:"status"`
-	Detail    string `json:"detail"`
-	Instance  string `json:"instance"`
-	RequestID string `json:"requestId,omitempty"`
+	Type          string `json:"type"`
+	Title         string `json:"title"`
+	Status        int    `json:"status"`
+	Detail        string `json:"detail"`
+	Instance      string `json:"instance"`
+	CorrelationID string `json:"correlationId,omitempty"`
 }
 
 // Write renders an RFC 7807 response for the given request.
@@ -35,12 +35,12 @@ type Details struct {
 // carries the correlation id when the request has one.
 func Write(w http.ResponseWriter, r *http.Request, status int, title, detail string) {
 	details := Details{
-		Type:      TypeBlank,
-		Title:     title,
-		Status:    status,
-		Detail:    detail,
-		Instance:  r.URL.Path,
-		RequestID: observability.RequestID(r.Context()),
+		Type:          TypeBlank,
+		Title:         title,
+		Status:        status,
+		Detail:        detail,
+		Instance:      r.URL.Path,
+		CorrelationID: observability.CorrelationID(r.Context()),
 	}
 
 	w.Header().Set("Content-Type", ContentType)

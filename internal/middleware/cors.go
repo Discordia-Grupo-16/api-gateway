@@ -16,7 +16,7 @@ const preflightMaxAge = 10 * time.Minute
 var allowedRequestHeaders = strings.Join([]string{
 	"Authorization",
 	"Content-Type",
-	observability.RequestIDHeader,
+	observability.CorrelationIDHeader,
 }, ", ")
 
 // allowedMethods are the verbs the gateway forwards.
@@ -56,7 +56,7 @@ func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 
 			if _, ok := allowed[origin]; origin != "" && (ok || wildcard) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
-				w.Header().Set("Access-Control-Expose-Headers", observability.RequestIDHeader)
+				w.Header().Set("Access-Control-Expose-Headers", observability.CorrelationIDHeader)
 			}
 
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {

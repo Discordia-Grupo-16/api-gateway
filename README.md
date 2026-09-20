@@ -219,11 +219,11 @@ details, served as `application/problem+json`:
   "status": 401,
   "detail": "A valid access token is required to call this endpoint.",
   "instance": "/api/v1/users/me",
-  "requestId": "5126799a-0938-4706-93ed-b12dbc7e7726"
+  "correlationId": "5126799a-0938-4706-93ed-b12dbc7e7726"
 }
 ```
 
-`requestId` is the correlation id, echoed in the `X-Request-ID` header and
+`correlationId` is echoed in the `X-Correlation-Id` header and
 present on every log line for that request — a user reporting a failure hands us
 the key to find it.
 

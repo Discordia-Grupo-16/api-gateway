@@ -16,7 +16,7 @@ func render(t *testing.T, path string, write func(http.ResponseWriter, *http.Req
 	t.Helper()
 
 	request := httptest.NewRequest(http.MethodGet, path, nil)
-	request = request.WithContext(observability.WithRequestID(request.Context(), "req-123"))
+	request = request.WithContext(observability.WithCorrelationID(request.Context(), "req-123"))
 
 	recorder := httptest.NewRecorder()
 	write(recorder, request)
@@ -41,12 +41,12 @@ func TestWriteProducesACompleteProblemDocument(t *testing.T) {
 	}
 
 	want := problem.Details{
-		Type:      problem.TypeBlank,
-		Title:     "Channel Not Found",
-		Status:    http.StatusNotFound,
-		Detail:    "The channel with ID 12345 was not found.",
-		Instance:  "/api/v1/channels/12345/messages",
-		RequestID: "req-123",
+		Type:          problem.TypeBlank,
+		Title:         "Channel Not Found",
+		Status:        http.StatusNotFound,
+		Detail:        "The channel with ID 12345 was not found.",
+		Instance:      "/api/v1/channels/12345/messages",
+		CorrelationID: "req-123",
 	}
 	if details != want {
 		t.Errorf("document = %+v, want %+v", details, want)
@@ -99,11 +99,11 @@ func TestInternalDoesNotDiscloseTheCause(t *testing.T) {
 	}
 }
 
-func TestRequestIDIsOmittedWhenAbsent(t *testing.T) {
+func TestCorrelationIDIsOmittedWhenAbsent(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	problem.NotFound(recorder, httptest.NewRequest(http.MethodGet, "/nowhere", nil))
 
-	if body := recorder.Body.String(); strings.Contains(body, "requestId") {
-		t.Errorf("body = %s, want the requestId member omitted when there is none", body)
+	if body := recorder.Body.String(); strings.Contains(body, "correlationId") {
+		t.Errorf("body = %s, want the correlationId member omitted when there is none", body)
 	}
 }

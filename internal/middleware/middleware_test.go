@@ -9,6 +9,7 @@ import (
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/middleware"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/observability"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 )
 
@@ -20,25 +21,31 @@ func ok(seen *http.Request) http.Handler {
 	})
 }
 
-func TestRequestIDReusesASaneIncomingValue(t *testing.T) {
+func TestCorrelationIDReusesAnIncomingUUID(t *testing.T) {
+	const incoming = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+
 	var seen http.Request
-	handler := middleware.RequestID(ok(&seen))
+	handler := middleware.CorrelationID(ok(&seen))
 
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
-	request.Header.Set(observability.RequestIDHeader, "trace-from-the-client")
+	request.Header.Set(observability.CorrelationIDHeader, incoming)
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
-	if got := observability.RequestID(seen.Context()); got != "trace-from-the-client" {
+	if got := observability.CorrelationID(seen.Context()); got != incoming {
 		t.Errorf("correlation id = %q, want the incoming one reused so a trace spans services", got)
 	}
-	if got := recorder.Header().Get(observability.RequestIDHeader); got != "trace-from-the-client" {
+	if got := recorder.Header().Get(observability.CorrelationIDHeader); got != incoming {
 		t.Errorf("response header = %q, want the id echoed back", got)
 	}
 }
 
-func TestRequestIDDiscardsUnsafeIncomingValues(t *testing.T) {
+func TestCorrelationIDIsAlwaysAUUID(t *testing.T) {
+	// ADR-0009 requires the correlation id to be a UUID, because services copy
+	// it into the `correlationId` of the event envelope, which validates it.
+	// Anything else is replaced - which also makes log forging impossible,
+	// since a UUID cannot carry a newline.
 	tests := []struct {
 		name     string
 		incoming string
@@ -47,23 +54,25 @@ func TestRequestIDDiscardsUnsafeIncomingValues(t *testing.T) {
 		{"control characters", "abc\x00def"},
 		{"non ascii", "abcédef"},
 		{"too long", strings.Repeat("a", 65)},
+		{"printable but not a uuid", "trace-from-the-client"},
+		{"almost a uuid", "3f2504e0-4f89-41d3-9a0c-0305e82c330"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			var seen http.Request
-			handler := middleware.RequestID(ok(&seen))
+			handler := middleware.CorrelationID(ok(&seen))
 
 			request := httptest.NewRequest(http.MethodGet, "/", nil)
-			request.Header.Set(observability.RequestIDHeader, test.incoming)
+			request.Header.Set(observability.CorrelationIDHeader, test.incoming)
 			handler.ServeHTTP(httptest.NewRecorder(), request)
 
-			got := observability.RequestID(seen.Context())
+			got := observability.CorrelationID(seen.Context())
 			if got == test.incoming {
-				t.Fatalf("correlation id = %q, want it replaced: a client must not be able to forge log entries", got)
+				t.Fatalf("correlation id = %q, want it replaced by a generated UUID", got)
 			}
-			if got == "" {
-				t.Error("no correlation id was generated as a replacement")
+			if _, err := uuid.Parse(got); err != nil {
+				t.Errorf("correlation id = %q, want a generated UUID: %v", got, err)
 			}
 		})
 	}
@@ -73,7 +82,7 @@ func TestRecoverTurnsAPanicIntoAProblemDocument(t *testing.T) {
 	var sink bytes.Buffer
 	logger := zerolog.New(&sink)
 
-	handler := middleware.RequestID(middleware.InjectLogger(logger)(middleware.Recover(
+	handler := middleware.CorrelationID(middleware.InjectLogger(logger)(middleware.Recover(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 			panic("the upstream client exploded")
 		}))))
@@ -145,7 +154,7 @@ func TestAccessLogRecordsTheOutcome(t *testing.T) {
 	var sink bytes.Buffer
 	logger := zerolog.New(&sink)
 
-	handler := middleware.RequestID(middleware.InjectLogger(logger)(middleware.AccessLog(
+	handler := middleware.CorrelationID(middleware.InjectLogger(logger)(middleware.AccessLog(
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte("created"))
@@ -154,7 +163,7 @@ func TestAccessLogRecordsTheOutcome(t *testing.T) {
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/servers", nil))
 
 	logged := sink.String()
-	for _, want := range []string{`"status":201`, `"method":"POST"`, `"path":"/api/v1/servers"`, `"bytes":7`, "request_id"} {
+	for _, want := range []string{`"status":201`, `"method":"POST"`, `"path":"/api/v1/servers"`, `"bytes":7`, "correlation_id"} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("log line does not contain %s: %s", want, logged)
 		}

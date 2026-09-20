@@ -88,7 +88,7 @@ func New(deps Dependencies) (*Gateway, error) {
 	//
 	// The monitoring endpoints are exempted where it matters: a probe must
 	// never be throttled, and one every few seconds would drown the access log.
-	root.Use(middleware.RequestID)
+	root.Use(middleware.CorrelationID)
 	root.Use(middleware.InjectLogger(deps.Logger))
 	root.Use(middleware.Recover)
 	root.Use(middleware.Skip(middleware.AccessLog, monitoringPaths...))
