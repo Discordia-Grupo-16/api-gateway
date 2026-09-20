@@ -264,7 +264,7 @@ func TestExpiredTokenIsRejected(t *testing.T) {
 func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
 	route := config.Route{
-		Path:        "/api/v1/channels/{channelId}/ws",
+		Path:        "/api/v1/ws",
 		Methods:     []string{"GET"},
 		Service:     "identity",
 		Auth:        config.AuthRequired,
@@ -273,7 +273,7 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	}
 	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{route}})
 
-	target := "/api/v1/channels/7/ws?" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
+	target := "/api/v1/ws?" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
 
@@ -282,6 +282,12 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	}
 
 	call := lastCall()
+	// chat serves the socket at /ws on its own listener, so the public prefix
+	// has to come off: forwarding /channels/{id}/ws would 404 and the real
+	// time demo would never connect.
+	if call.path != "/ws" {
+		t.Errorf("upstream path = %q, want %q", call.path, "/ws")
+	}
 	if strings.Contains(call.query, auth.QueryTokenParam) {
 		t.Errorf("upstream query = %q: the access token must not be forwarded", call.query)
 	}

@@ -139,15 +139,22 @@ routes:
     strip_prefix: /api/v1
 
   # --- Messaging (story 15) ---------------------------------------------------
-  - path: /api/v1/channels/{channelId}/messages
-    methods: [GET]
-    service: chat
-    auth: required
-    strip_prefix: /api/v1
-
-  - path: /api/v1/channels/{channelId}/ws
+  # One socket per user, not per channel: the channelId travels inside the
+  # MessageSendFrame. Path and shape follow chat-and-real-time's own contract
+  # and ADR-0008; the copy in discordia-docs/arquitectura/contratos/chat.yaml
+  # still shows the older per-channel socket and has to be corrected there.
+  - path: /api/v1/ws
     methods: [GET]
     service: chat
     auth: required
     strip_prefix: /api/v1
     websocket: true
+
+  # Message history is CP2 (story 16, "Historial y reconexión"): it is in the
+  # gateway contract but chat does not serve it yet, so a call here gets an
+  # honest 404 from chat rather than a route that silently does not exist.
+  - path: /api/v1/channels/{channelId}/messages
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
