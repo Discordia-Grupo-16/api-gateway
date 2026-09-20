@@ -17,6 +17,7 @@ and routed to the microservice that owns it.
 - [Running without Docker](#running-without-docker)
 - [Configuration](#configuration)
 - [The route table](#the-route-table)
+- [Operational values](#operational-values)
 - [Monitoring endpoints](#monitoring-endpoints)
 - [Error format](#error-format)
 - [Testing](#testing)
@@ -157,7 +158,10 @@ that matter most:
 | `JWT_ALGORITHM` | `HS256` | `RS256` is planned for CP2 |
 | `JWT_SECRET` | — | **Required.** Shared with `identity` |
 | `CORS_ALLOWED_ORIGINS` | — | Comma separated; a browser origin not listed is refused |
+| `UPSTREAM_TIMEOUT` | `5s` | Per-request timeout; routes override it in the table |
 | `RATE_LIMIT_REQUESTS` / `_WINDOW` | `300` / `1m` | The global allowance |
+| `CIRCUIT_BREAKER_FAILURE_THRESHOLD` | `5` | Consecutive failures that open a breaker |
+| `CIRCUIT_BREAKER_COOLDOWN` | `30s` | How long it stays open before probing |
 | `TRUST_PROXY_HEADERS` | `false` | Only enable behind a load balancer that sets `X-Forwarded-For` |
 
 The gateway **validates its configuration at startup and reports every problem
@@ -183,6 +187,26 @@ Adding an endpoint is a change to `configs/routes.yaml` — no Go code:
 The table is validated when it loads: an unknown service, a duplicated route, a
 malformed rate limit or an unset `UPSTREAM_*_URL` stops the gateway from
 starting.
+
+## Operational values
+
+[ADR-0009][adr-0009] §4 fixes the gateway's operating contract and leaves the
+concrete numbers to INF-10, to be documented here. These are them, all
+overridable through the environment:
+
+| What | Value | Why this one |
+| --- | --- | --- |
+| Upstream timeout | **5 s** | ADR-0009 §4. Long enough for a domain call, short enough that a hung service does not tie up a client for half a minute |
+| Multipart timeout | **30 s** | ADR-0009 §4, for `PUT /users/me/avatar` and `POST /servers`: an image upload over a slow connection legitimately takes longer. Declared per route in `configs/routes.yaml` |
+| WebSocket timeout | **none** | A long lived connection by definition. Applying the per-request timeout would drop every chat session after 5 s |
+| Breaker threshold | **5 consecutive failures** | Low enough to stop a dead service fast, high enough that a single blip does not open it |
+| Breaker cooldown | **30 s**, then 1 probe | A restarting service is usually back within that window; one probe finds out without stampeding it |
+| Global rate limit | **300 req/min** per user, or per IP when anonymous | Well above any real client, low enough to blunt a flood |
+| Login and registration | **5 req/min** | The assignment requires limiting login by IP and account; the contract declares a 429 on both |
+| Invite creation | **30 req/min** | Our own choice, not in the contract: defence against invite spam |
+| Retries | **2**, safe methods only, on transport errors | `POST`/`PATCH`/`PUT` are never retried: there is no way to know whether the service committed. **Still wider than ADR-0009 §4**, which asks for one retry on connection errors over `GET` and `DELETE` — pending |
+
+[adr-0009]: https://github.com/Discordia-Grupo-16/discordia-docs/blob/main/adr/0009-gateway-proxy-sincronico-para-requests-del-cliente.md
 
 ## Monitoring endpoints
 
@@ -256,11 +280,18 @@ integration tests through `internal/router`: they drive a real request through
 the whole middleware chain into a fake upstream, and per-package coverage would
 not credit the code they exercise.
 
-It is also measured with `-p 1`. With `-coverpkg` and package test binaries
-running in parallel, the merged profile comes out incomplete and the reported
-total swings between runs on identical code — we measured anywhere from 72% to
-89%. Serialising makes it reproducible at the cost of a slower run, which is the
-right trade for a number a merge gate depends on.
+It is also measured with `-p 1`, and that is still not quite enough. With
+`-coverpkg=./...` the merged profile occasionally comes out wrong and the
+reported total drops on code that did not change: we have measured 70.4% and
+77.2% against a true figure of 88.9%, from identical commits. It is rare —
+roughly three bad readings in twenty-five runs — and we have not pinned the
+trigger: it is not the test cache and it is not `-race`, both ruled out by
+measurement.
+
+**A single low reading is a profile bug, not a coverage regression: re-run
+before believing it.** The gate sits at 70% and one outlier landed at 70.4%,
+close enough to turn CI red by accident, so it is tracked in
+[Pending work](#pending-work) rather than tolerated.
 
 ## Project layout
 
@@ -294,7 +325,9 @@ Tracked so nothing here is mistaken for finished:
 
 | What | Blocked on | Notes |
 | --- | --- | --- |
-| Bump the pubsub dependency to a tagged version | INF-06 merging to `main` | `go.mod` pins a commit on `feat/inf-06-pubsub-client`; that branch has the real client, `main` is still the empty template |
+| Flaky coverage measurement | — | Rare runs report a much lower total on unchanged code (70.4% seen against a true 88.9%). Cause not yet found; `-p 1` reduced it, the test cache and `-race` are ruled out |
+| Retry policy | — | ADR-0009 §4 asks for one retry on connection errors over `GET` and `DELETE`; today it is two retries on any transport error over `GET`/`HEAD`/`OPTIONS`. Current behaviour is the more conservative of the two, so this is conformance, not risk |
+| Message history route | `chat` implementing it (CP2, story 16) | `GET /api/v1/channels/{channelId}/messages` is in the gateway contract but `chat` serves only `/ws` today |
 | Password recovery route | INF-01 adding it to `api-gateway.yaml` | Needs the same per-IP/per-account rate limit as login |
 | Distributed rate limiting | **INF-16** (cloud deployment) | The in-memory limiter only constrains one instance — see the ADR |
 | RS256 / JWKS | CP2 | The verifier is pluggable; the RS256 path refuses to start rather than pass tokens through |
