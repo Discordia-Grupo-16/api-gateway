@@ -28,9 +28,8 @@ services:
       JWT_AUDIENCE: ""
       CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:3000"
       BUS_DRIVER: log
-      # Every upstream points at the echo service until the real ones exist.
       UPSTREAM_IDENTITY_URL: http://echo-upstream:8080
-      UPSTREAM_COMMUNITY_URL: http://echo-upstream:8080
+      UPSTREAM_COMMUNITY_URL: http://host.docker.internal:8000
       UPSTREAM_CHAT_URL: http://echo-upstream:8080
     depends_on:
       echo-upstream:
