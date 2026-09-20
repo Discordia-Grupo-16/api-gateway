@@ -42,6 +42,10 @@ func TestLoadAppliesDocumentedDefaults(t *testing.T) {
 	if cfg.TrustProxyHeaders {
 		t.Error("TRUST_PROXY_HEADERS must default to false: trusting it while directly exposed is unsafe")
 	}
+	if cfg.CircuitBreaker.FailureThreshold != 5 || cfg.CircuitBreaker.Cooldown != 30*time.Second ||
+		cfg.CircuitBreaker.MaxProbes != 1 {
+		t.Errorf("circuit breaker defaults = %+v, want 5 failures / 30s / 1 probe", cfg.CircuitBreaker)
+	}
 	if cfg.UpstreamTimeout != 5*time.Second {
 		t.Errorf("UPSTREAM_TIMEOUT default = %v, want the 5s of ADR-0009", cfg.UpstreamTimeout)
 	}
@@ -63,6 +67,10 @@ func TestLoadReadsOverrides(t *testing.T) {
 		"JWT_SECRET":           "secret",
 		"RATE_LIMIT_REQUESTS":  "42",
 		"RATE_LIMIT_WINDOW":    "30s",
+
+		"CIRCUIT_BREAKER_FAILURE_THRESHOLD": "9",
+		"CIRCUIT_BREAKER_COOLDOWN":          "90s",
+		"CIRCUIT_BREAKER_MAX_PROBES":        "3",
 	})
 
 	cfg, err := config.Load()
@@ -87,6 +95,10 @@ func TestLoadReadsOverrides(t *testing.T) {
 	}
 	if cfg.RateLimit.Requests != 42 || cfg.RateLimit.Window != 30*time.Second {
 		t.Errorf("rate limit = %d/%v, want 42/30s", cfg.RateLimit.Requests, cfg.RateLimit.Window)
+	}
+	if cfg.CircuitBreaker.FailureThreshold != 9 || cfg.CircuitBreaker.Cooldown != 90*time.Second ||
+		cfg.CircuitBreaker.MaxProbes != 3 {
+		t.Errorf("circuit breaker = %+v, want 9 failures / 90s / 3 probes", cfg.CircuitBreaker)
 	}
 }
 
@@ -130,6 +142,24 @@ func TestValidationReportsEveryProblemAtOnce(t *testing.T) {
 	for _, want := range []string{"ENVIRONMENT", "PORT", "LOG_LEVEL", "JWT_ALGORITHM"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not mention %s; a misconfigured deployment should learn everything at once:\n%v", want, err)
+		}
+	}
+}
+
+func TestCircuitBreakerValuesAreValidated(t *testing.T) {
+	setEnv(t, map[string]string{
+		"JWT_SECRET":                        "secret",
+		"CIRCUIT_BREAKER_FAILURE_THRESHOLD": "0",
+		"CIRCUIT_BREAKER_MAX_PROBES":        "-1",
+	})
+
+	_, err := config.Load()
+	if err == nil {
+		t.Fatal("Load() = nil, want a breaker that never closes to be rejected")
+	}
+	for _, want := range []string{"CIRCUIT_BREAKER_FAILURE_THRESHOLD", "CIRCUIT_BREAKER_MAX_PROBES"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not mention %s:\n%v", want, err)
 		}
 	}
 }

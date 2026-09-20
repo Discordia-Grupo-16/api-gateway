@@ -73,8 +73,13 @@ func New(deps Dependencies) (*Gateway, error) {
 		return nil, fmt.Errorf("router: a JWT verifier is required")
 	}
 	gateway := &Gateway{breakers: make(map[string]*resilience.Breaker, len(deps.Routes.Services))}
+	breaker := resilience.Options{
+		FailureThreshold: deps.Config.CircuitBreaker.FailureThreshold,
+		Cooldown:         deps.Config.CircuitBreaker.Cooldown,
+		MaxProbes:        deps.Config.CircuitBreaker.MaxProbes,
+	}
 	for service := range deps.Routes.Services {
-		gateway.breakers[service] = resilience.NewBreaker(resilience.Options{})
+		gateway.breakers[service] = resilience.NewBreaker(breaker)
 	}
 
 	root := chi.NewRouter()

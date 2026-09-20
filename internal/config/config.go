@@ -43,9 +43,22 @@ type Config struct {
 	// X-Forwarded-For. Only enable it when a trusted load balancer sets it.
 	TrustProxyHeaders bool
 
-	JWT       JWT
-	CORS      CORS
-	RateLimit RateLimit
+	JWT            JWT
+	CORS           CORS
+	RateLimit      RateLimit
+	CircuitBreaker CircuitBreaker
+}
+
+// CircuitBreaker is the policy that stops the gateway from calling an upstream
+// that keeps failing. ADR-0009 §4 requires the values to be configurable and
+// documented rather than buried in code.
+type CircuitBreaker struct {
+	// FailureThreshold is the number of consecutive failures that opens it.
+	FailureThreshold int
+	// Cooldown is how long it stays open before letting a probe through.
+	Cooldown time.Duration
+	// MaxProbes is how many probes are allowed while half open.
+	MaxProbes int
 }
 
 // RateLimit is the coarse allowance applied to every request before routing.
@@ -113,6 +126,11 @@ func Load() (Config, error) {
 			Window:   duration("RATE_LIMIT_WINDOW", time.Minute),
 			Burst:    number("RATE_LIMIT_BURST", 0),
 		},
+		CircuitBreaker: CircuitBreaker{
+			FailureThreshold: number("CIRCUIT_BREAKER_FAILURE_THRESHOLD", 5),
+			Cooldown:         duration("CIRCUIT_BREAKER_COOLDOWN", 30*time.Second),
+			MaxProbes:        number("CIRCUIT_BREAKER_MAX_PROBES", 1),
+		},
 		TrustProxyHeaders: boolean("TRUST_PROXY_HEADERS", false),
 	}
 
@@ -159,6 +177,16 @@ func (c Config) validate() error {
 	default:
 		problems = append(problems, fmt.Errorf(
 			"JWT_ALGORITHM must be %q or %q, got %q", AlgHS256, AlgRS256, c.JWT.Algorithm))
+	}
+
+	if c.CircuitBreaker.FailureThreshold <= 0 {
+		problems = append(problems, errors.New("CIRCUIT_BREAKER_FAILURE_THRESHOLD must be greater than 0"))
+	}
+	if c.CircuitBreaker.Cooldown <= 0 {
+		problems = append(problems, errors.New("CIRCUIT_BREAKER_COOLDOWN must be a positive duration"))
+	}
+	if c.CircuitBreaker.MaxProbes <= 0 {
+		problems = append(problems, errors.New("CIRCUIT_BREAKER_MAX_PROBES must be greater than 0"))
 	}
 
 	if c.RateLimit.Enabled && c.RateLimit.Requests <= 0 {
