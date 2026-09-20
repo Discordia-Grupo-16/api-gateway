@@ -16,6 +16,7 @@
 #   auth          `public` (no token) or `required` (valid JWT)
 #   strip_prefix  removed before forwarding, so upstreams ignore the public prefix
 #   websocket     true for connections upgraded instead of proxied as plain HTTP
+#   timeout       overrides UPSTREAM_TIMEOUT for this route
 #   rate_limit    per-route allowance, tighter than the global one
 # ---------------------------------------------------------------------------
 
@@ -71,18 +72,22 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # multipart upload: ADR-0009 §4 gives these 30s against the usual 5s.
   - path: /api/v1/users/me/avatar
     methods: [PUT]
     service: identity
     auth: required
     strip_prefix: /api/v1
+    timeout: 30s
 
   # --- Servers (stories 6 and 9) ---------------------------------------------
+  # multipart upload (server icon): 30s, same reason as the avatar above.
   - path: /api/v1/servers
     methods: [POST]
     service: community
     auth: required
     strip_prefix: /api/v1
+    timeout: 30s
 
   - path: /api/v1/servers/{serverId}
     methods: [GET]

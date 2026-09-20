@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 )
@@ -36,6 +37,7 @@ routes:
   - path: /api/v1/users/me
     service: identity
     auth: required
+    timeout: 30s
 `
 
 func TestLoadRouteTableExpandsEnvironmentAndParsesRoutes(t *testing.T) {
@@ -63,6 +65,12 @@ func TestLoadRouteTableExpandsEnvironmentAndParsesRoutes(t *testing.T) {
 	}
 
 	me := table.Routes[1]
+	if me.TimeoutDuration() != 30*time.Second {
+		t.Errorf("timeout = %v, want 30s", me.TimeoutDuration())
+	}
+	if login.TimeoutDuration() != 0 {
+		t.Errorf("timeout = %v, want zero when the route does not override the default", login.TimeoutDuration())
+	}
 	if !me.RequiresAuth() {
 		t.Error("a route declared `required` must require authentication")
 	}
@@ -106,6 +114,11 @@ func TestLoadRouteTableRejectsInvalidTables(t *testing.T) {
 			name:  "duplicated route",
 			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    methods: [GET]\n    service: identity\n    auth: public\n  - path: /a\n    methods: [GET]\n    service: identity\n    auth: public\n",
 			want:  "declared twice",
+		},
+		{
+			name:  "invalid timeout",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    service: identity\n    auth: public\n    timeout: soon\n",
+			want:  "timeout must be a positive duration",
 		},
 		{
 			name:  "invalid rate limit window",

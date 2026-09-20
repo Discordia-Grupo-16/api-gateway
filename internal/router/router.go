@@ -149,6 +149,11 @@ func (g *Gateway) mount(api chi.Router, deps Dependencies) error {
 		}
 
 		options.Breaker = g.breakers[route.Service]
+		options.Timeout = deps.Config.UpstreamTimeout
+		if override := route.TimeoutDuration(); override > 0 {
+			options.Timeout = override
+		}
+
 		handler := proxy.New(route, service.Target, options)
 		chain := api.With(g.routeMiddleware(route, deps)...)
 
@@ -161,6 +166,7 @@ func (g *Gateway) mount(api chi.Router, deps Dependencies) error {
 			Strs("methods", route.NormalizedMethods()).
 			Str("service", route.Service).
 			Str("auth", route.Auth).
+			Dur("timeout", options.Timeout).
 			Bool("websocket", route.WebSocket).
 			Msg("route mounted")
 	}

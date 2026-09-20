@@ -50,6 +50,10 @@ type Route struct {
 	StripPrefix string `yaml:"strip_prefix"`
 	// WebSocket marks routes that are upgraded instead of proxied as plain HTTP.
 	WebSocket bool `yaml:"websocket"`
+	// Timeout overrides UPSTREAM_TIMEOUT for this route, as a Go duration such
+	// as "30s". Empty means the global default. It exists for the multipart
+	// uploads, which ADR-0009 §4 gives 30s against the usual 5s.
+	Timeout string `yaml:"timeout"`
 	// RateLimit tightens the global allowance for this route. Nil means the
 	// route is only subject to the global limit.
 	RateLimit *RateLimitRule `yaml:"rate_limit"`
@@ -66,6 +70,17 @@ type RateLimitRule struct {
 	Window string `yaml:"window"`
 	// Burst is the number of requests allowed back to back. Defaults to Requests.
 	Burst int `yaml:"burst"`
+}
+
+// TimeoutDuration returns the parsed Timeout, or zero when the route does not
+// override the global default. The value is validated when the route table is
+// loaded, so a parse failure here yields zero.
+func (r Route) TimeoutDuration() time.Duration {
+	timeout, err := time.ParseDuration(r.Timeout)
+	if err != nil {
+		return 0
+	}
+	return timeout
 }
 
 // WindowDuration returns the parsed Window. The value is validated when the
@@ -140,6 +155,12 @@ func (t RouteTable) resolve() error {
 		if route.StripPrefix != "" && !strings.HasPrefix(route.Path, route.StripPrefix) {
 			return fmt.Errorf("route %s: strip_prefix %q is not a prefix of the path",
 				route.Path, route.StripPrefix)
+		}
+		if route.Timeout != "" {
+			if timeout, err := time.ParseDuration(route.Timeout); err != nil || timeout <= 0 {
+				return fmt.Errorf("route %s: timeout must be a positive duration such as \"30s\", got %q",
+					route.Path, route.Timeout)
+			}
 		}
 		if limit := route.RateLimit; limit != nil {
 			if limit.Requests <= 0 {

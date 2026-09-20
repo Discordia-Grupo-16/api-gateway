@@ -481,3 +481,53 @@ func TestShippedRouteTableMounts(t *testing.T) {
 		t.Errorf("/livez status = %d, want 200 once the shipped table is mounted", recorder.Code)
 	}
 }
+
+func TestRouteTimeoutOverridesTheGlobalDefault(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer func() {
+		close(release)
+		upstream.Close()
+	}()
+
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatalf("parsing the upstream url: %v", err)
+	}
+
+	// The global default would let this request run for two seconds; the
+	// route cuts it at 50ms, which is what proves the override is applied.
+	route := publicRoute()
+	route.Timeout = "50ms"
+
+	verifier, err := auth.NewVerifier(config.JWT{Algorithm: config.AlgHS256, Secret: testSecret})
+	if err != nil {
+		t.Fatalf("building the verifier: %v", err)
+	}
+
+	gateway, err := router.New(router.Dependencies{
+		Config: config.Config{UpstreamTimeout: 2 * time.Second},
+		Routes: config.RouteTable{
+			Services: map[string]*config.Service{"identity": {URL: upstream.URL, Target: target}},
+			Routes:   []config.Route{route},
+		},
+		Verifier: verifier,
+		Logger:   zerolog.Nop(),
+	})
+	if err != nil {
+		t.Fatalf("building the gateway: %v", err)
+	}
+	defer gateway.Close()
+
+	started := time.Now()
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
+
+	assertProblem(t, recorder.Result(), http.StatusGatewayTimeout)
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Errorf("took %v, want the route's 50ms timeout rather than the 2s default", elapsed)
+	}
+}

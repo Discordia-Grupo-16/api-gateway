@@ -42,6 +42,9 @@ func TestLoadAppliesDocumentedDefaults(t *testing.T) {
 	if cfg.TrustProxyHeaders {
 		t.Error("TRUST_PROXY_HEADERS must default to false: trusting it while directly exposed is unsafe")
 	}
+	if cfg.UpstreamTimeout != 5*time.Second {
+		t.Errorf("UPSTREAM_TIMEOUT default = %v, want the 5s of ADR-0009", cfg.UpstreamTimeout)
+	}
 	if cfg.IsProduction() {
 		t.Error("IsProduction() = true for the development default")
 	}

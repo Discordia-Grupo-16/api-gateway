@@ -33,7 +33,10 @@ type Config struct {
 	LogLevel        string
 	ShutdownTimeout time.Duration
 
-	RoutesFile      string
+	RoutesFile string
+	// UpstreamTimeout bounds a single upstream call end to end. ADR-0009 §4
+	// sets it at 5s; a route that needs longer (multipart upload) declares
+	// its own in the route table.
 	UpstreamTimeout time.Duration
 
 	// TrustProxyHeaders enables reading the client address from
@@ -91,7 +94,7 @@ func Load() (Config, error) {
 		ShutdownTimeout: duration("SHUTDOWN_TIMEOUT", 15*time.Second),
 
 		RoutesFile:      env("ROUTES_FILE", "configs/routes.yaml"),
-		UpstreamTimeout: duration("UPSTREAM_TIMEOUT", 30*time.Second),
+		UpstreamTimeout: duration("UPSTREAM_TIMEOUT", 5*time.Second),
 
 		JWT: JWT{
 			Algorithm: strings.ToUpper(env("JWT_ALGORITHM", AlgHS256)),
