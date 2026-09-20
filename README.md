@@ -33,7 +33,7 @@ and routed to the microservice that owns it.
 | **Routing** | A declarative table maps each public path to an upstream service |
 | **Session token validation** | Verifies the JWT and forwards the identity as headers the upstream can trust |
 | **Rate limiting** | A global allowance plus a tighter one per route, keyed by user or by IP |
-| **Resilience** | Retry with exponential backoff on safe methods, and a circuit breaker per service |
+| **Resilience** | Retry on safe methods and a circuit breaker per service |
 | **Observability** | Correlation id, structured logs with configurable levels, `/livez` and `/readyz` |
 | **Cross-cutting** | CORS for the browser clients, and one uniform error format |
 
@@ -60,8 +60,15 @@ flowchart LR
     px -->|"HTTP · X-User-Id"| identity["identity<br/><i>FastAPI · PostgreSQL</i>"]
     px -->|"HTTP · X-User-Id"| community["community<br/><i>FastAPI · PostgreSQL</i>"]
     px -->|"HTTP + WebSocket"| chat["chat-and-real-time<br/><i>Go · MongoDB</i>"]
-    px -.->|"audit events<br/>async, never blocking"| bus[("Pub/Sub<br/><i>RabbitMQ</i>")]
+    identity -.->|"events, after commit"| bus[("Pub/Sub<br/><i>RabbitMQ</i>")]
+    community -.->|"events, after commit"| bus
+    chat -.->|"events, after commit"| bus
 ```
+
+The gateway itself never touches the bus. Since
+[ADR-0009](https://github.com/Discordia-Grupo-16/discordia-docs/blob/main/adr/0009-gateway-proxy-sincronico-para-requests-del-cliente.md)
+it resolves every client request as a synchronous proxy, and the event is
+published by the service that owns the resource, after it commits.
 
 A request from a client is authenticated once, at the edge. Downstream services
 receive the verified identity in `X-User-Id` and never see a raw token — which
@@ -88,9 +95,9 @@ cd api-gateway
 make up          # or: docker compose up -d --build
 ```
 
-That starts the gateway, a RabbitMQ instance and an **echo upstream** standing in
-for the real microservices, so the gateway can be exercised end to end before any
-of them exists.
+That starts the gateway and an **echo upstream** standing in for the real
+microservices, so the gateway can be exercised end to end before any of them
+exists. No broker: the gateway is not a bus client.
 
 ```bash
 curl localhost:8080/livez
@@ -152,7 +159,6 @@ that matter most:
 | `CORS_ALLOWED_ORIGINS` | — | Comma separated; a browser origin not listed is refused |
 | `RATE_LIMIT_REQUESTS` / `_WINDOW` | `300` / `1m` | The global allowance |
 | `TRUST_PROXY_HEADERS` | `false` | Only enable behind a load balancer that sets `X-Forwarded-For` |
-| `BUS_DRIVER` | `log` | `noop`, `log`, or `rabbitmq` (github.com/Discordia-Grupo-16/pubsub) |
 
 The gateway **validates its configuration at startup and reports every problem
 at once**, so a bad deployment fails immediately with a complete diagnosis
@@ -171,7 +177,6 @@ Adding an endpoint is a change to `configs/routes.yaml` — no Go code:
   rate_limit:               # optional, tighter than the global allowance
     requests: 30
     window: 1m
-  publish: some.event.type  # optional, emitted to the bus after a success
   websocket: false          # true for connections that get upgraded
 ```
 
@@ -195,7 +200,7 @@ because `community` is down would take login down too.
 ```json
 {
   "status": "ready",
-  "checks": { "bus": "ok" },
+  "checks": {},
   "upstreams": { "identity": "closed", "community": "open", "chat": "closed" }
 }
 ```
@@ -264,7 +269,6 @@ cmd/gateway/          entrypoint: wiring and graceful shutdown
 configs/routes.yaml   the route table
 internal/
   auth/               JWT verification behind a Verifier interface
-  bus/                Publisher interface and the local drivers
   config/             environment configuration and the route table loader
   health/             /livez and /readyz
   middleware/         correlation, access log, recovery, auth, CORS, rate limit

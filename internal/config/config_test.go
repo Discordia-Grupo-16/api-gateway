@@ -117,7 +117,6 @@ func TestValidationReportsEveryProblemAtOnce(t *testing.T) {
 		"PORT":          "70000",
 		"LOG_LEVEL":     "loud",
 		"JWT_ALGORITHM": "HS512",
-		"BUS_DRIVER":    "carrier-pigeon",
 	})
 
 	_, err := config.Load()
@@ -125,7 +124,7 @@ func TestValidationReportsEveryProblemAtOnce(t *testing.T) {
 		t.Fatal("Load() = nil, want a validation error")
 	}
 
-	for _, want := range []string{"ENVIRONMENT", "PORT", "LOG_LEVEL", "JWT_ALGORITHM", "BUS_DRIVER"} {
+	for _, want := range []string{"ENVIRONMENT", "PORT", "LOG_LEVEL", "JWT_ALGORITHM"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not mention %s; a misconfigured deployment should learn everything at once:\n%v", want, err)
 		}
@@ -145,21 +144,5 @@ func TestJWKSURLIsRequiredForRS256(t *testing.T) {
 
 	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "JWT_JWKS_URL") {
 		t.Fatalf("Load() = %v, want it to demand JWT_JWKS_URL", err)
-	}
-}
-
-func TestRabbitMQDriverIsAcceptedWithoutItsOwnVariables(t *testing.T) {
-	// BUS_DRIVER=rabbitmq defers to the shared pub/sub client's own config
-	// (RABBITMQ_URL, SERVICE_NAME, ...), validated when bus.New actually
-	// connects. Duplicating that validation here would drift the moment
-	// INF-06 adds a variable, so this layer only checks the driver name.
-	setEnv(t, map[string]string{"JWT_SECRET": "secret", "BUS_DRIVER": "rabbitmq"})
-
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load() = %v, want rabbitmq accepted at this layer", err)
-	}
-	if cfg.Bus.Driver != config.BusRabbitMQ {
-		t.Errorf("Bus.Driver = %q, want %q", cfg.Bus.Driver, config.BusRabbitMQ)
 	}
 }

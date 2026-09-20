@@ -99,5 +99,7 @@ Bring these to the weekly rather than picking a default:
 
 - The shape of the JWT claims — shared with the owner of `identity`.
 - The public API paths — they come from the OpenAPI contracts (INF-01).
-- The event envelope and naming on the bus — they come from INF-02.
+- Whether the gateway ever becomes a bus client again. Since ADR-0009 it is a
+  proxy and publishes nothing: events are published by the service that owns
+  the resource, after it commits.
 - Whether the gateway takes on a new responsibility at all.

@@ -25,13 +25,6 @@ const (
 	AlgRS256 = "RS256"
 )
 
-// Supported values for the BUS_DRIVER variable.
-const (
-	BusNoop     = "noop"
-	BusLog      = "log"
-	BusRabbitMQ = "rabbitmq"
-)
-
 // Config holds the complete runtime configuration of the gateway.
 type Config struct {
 	Environment     string
@@ -49,7 +42,6 @@ type Config struct {
 
 	JWT       JWT
 	CORS      CORS
-	Bus       Bus
 	RateLimit RateLimit
 }
 
@@ -75,16 +67,6 @@ type JWT struct {
 // CORS holds the browser origins allowed to call the gateway.
 type CORS struct {
 	AllowedOrigins []string
-}
-
-// Bus selects how the gateway talks to the Pub/Sub broker.
-//
-// It holds no URL or exchange: those are the shared client's own contract
-// (INF-06) - RABBITMQ_URL, RABBITMQ_EXCHANGE, SERVICE_NAME and friends - read
-// directly by pubsub.LoadConfig so every one of the eight services is
-// configured from the exact same variable names.
-type Bus struct {
-	Driver string
 }
 
 // Addr returns the "host:port" the HTTP server must listen on.
@@ -121,9 +103,6 @@ func Load() (Config, error) {
 		},
 		CORS: CORS{
 			AllowedOrigins: list("CORS_ALLOWED_ORIGINS"),
-		},
-		Bus: Bus{
-			Driver: strings.ToLower(env("BUS_DRIVER", BusLog)),
 		},
 		RateLimit: RateLimit{
 			Enabled:  boolean("RATE_LIMIT_ENABLED", true),
@@ -181,17 +160,6 @@ func (c Config) validate() error {
 
 	if c.RateLimit.Enabled && c.RateLimit.Requests <= 0 {
 		problems = append(problems, errors.New("RATE_LIMIT_REQUESTS must be greater than 0 when rate limiting is enabled"))
-	}
-
-	switch c.Bus.Driver {
-	case BusNoop, BusLog, BusRabbitMQ:
-		// BUS_DRIVER=rabbitmq defers to pubsub.LoadConfig for its own
-		// variables (RABBITMQ_URL, SERVICE_NAME, ...), validated when the
-		// publisher connects, not here: duplicating that validation would
-		// drift the moment INF-06 adds a variable.
-	default:
-		problems = append(problems, fmt.Errorf(
-			"BUS_DRIVER must be one of %q, %q, %q; got %q", BusNoop, BusLog, BusRabbitMQ, c.Bus.Driver))
 	}
 
 	return errors.Join(problems...)

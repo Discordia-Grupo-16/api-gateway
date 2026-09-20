@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/auth"
-	"github.com/Discordia-Grupo-16/api-gateway/internal/bus"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/health"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/middleware"
@@ -29,14 +28,13 @@ const (
 var monitoringPaths = []string{pathLive, pathReady}
 
 // Dependencies are the collaborators the gateway is built from. Passing them in
-// rather than constructing them here is what makes the router testable with
-// fake upstreams and an in-memory bus.
+// rather than constructing them here is what makes the router testable against
+// fake upstreams.
 type Dependencies struct {
-	Config    config.Config
-	Routes    config.RouteTable
-	Verifier  auth.Verifier
-	Publisher bus.Publisher
-	Logger    zerolog.Logger
+	Config   config.Config
+	Routes   config.RouteTable
+	Verifier auth.Verifier
+	Logger   zerolog.Logger
 }
 
 // Gateway is the assembled HTTP handler plus the resources it owns.
@@ -74,10 +72,6 @@ func New(deps Dependencies) (*Gateway, error) {
 	if deps.Verifier == nil {
 		return nil, fmt.Errorf("router: a JWT verifier is required")
 	}
-	if deps.Publisher == nil {
-		deps.Publisher = bus.NoopPublisher{}
-	}
-
 	gateway := &Gateway{breakers: make(map[string]*resilience.Breaker, len(deps.Routes.Services))}
 	for service := range deps.Routes.Services {
 		gateway.breakers[service] = resilience.NewBreaker(resilience.Options{})
@@ -110,10 +104,11 @@ func New(deps Dependencies) (*Gateway, error) {
 	}
 
 	root.Get(pathLive, health.Live)
-	// The gateway has no dependency that gates readiness: the route table is
-	// already loaded by the time this handler is reachable, and the bus is
-	// fire-and-forget, so a broker outage must not pull the gateway out of
-	// rotation while it can still route and authenticate every request.
+	// The gateway has no dependency that gates readiness: it holds no database
+	// and no broker connection, and the route table is already loaded by the
+	// time this handler is reachable. Upstream health is reported, never
+	// gating: a dead `community` must not pull the gateway out of rotation
+	// while it can still route and authenticate everything else.
 	root.Get(pathReady, health.Ready(nil, gateway.upstreams))
 
 	if err := gateway.mount(root, deps); err != nil {
@@ -145,7 +140,6 @@ func (g *Gateway) mount(api chi.Router, deps Dependencies) error {
 	options := proxy.Options{
 		Timeout:     deps.Config.UpstreamTimeout,
 		MaxAttempts: 3,
-		Publisher:   deps.Publisher,
 	}
 
 	for _, route := range deps.Routes.Routes {

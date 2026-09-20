@@ -1,9 +1,33 @@
 # ADR-0001: An API Gateway as the platform's single entry point
 
-- **Status:** accepted
+- **Status:** partially superseded by [discordia-docs ADR-0009][adr-0009]
 - **Date:** 2026-09-10
 - **Deciders:** Grupo 16 — Discordia (owner of INF-10)
 - **Related stories:** INF-10 (gateway skeleton), INF-01 (OpenAPI contracts), INF-06 (Pub/Sub client)
+
+> **What changed, 2026-09-20.** This ADR was written before the team resolved
+> the open question ADR-0002 had left about how a `POST /servers` gets its
+> answer back. [ADR-0009][adr-0009] settled it, and two things below no longer
+> hold:
+>
+> - **The gateway publishes nothing to the bus.** The section *Synchronous to
+>   upstreams, asynchronous to the bus* described per-route audit events
+>   emitted by the gateway. ADR-0009 §2 rejects that: the event is published by
+>   the service that owns the resource, after it commits, so the `producer` of
+>   an event always matches its `eventType`. The gateway is no longer a bus
+>   client at all.
+> - **The synchronous proxy is no longer this repository's decision to make.**
+>   It is now the team's, in ADR-0009, and applies to every service — not an
+>   argument the gateway makes for itself.
+>
+> Everything else here still holds and still describes the implementation: the
+> gateway as single entry point, the declarative route table, identity
+> assertion, rate limiting, the resilience patterns and RFC 7807 errors. The
+> body is left unedited on purpose — the team's convention is that an accepted
+> ADR is superseded, never rewritten, because why we changed our minds is worth
+> as much as the current decision.
+>
+> [adr-0009]: https://github.com/Discordia-Grupo-16/discordia-docs/blob/main/adr/0009-gateway-proxy-sincronico-para-requests-del-cliente.md
 
 ## Context
 

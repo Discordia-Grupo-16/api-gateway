@@ -1,7 +1,7 @@
 // Command gateway is the single entry point to the Discordia platform.
 //
 // It routes every client request to the owning microservice, verifies session
-// tokens, enforces rate limits and publishes audit events to the bus.
+// tokens and enforces rate limits.
 package main
 
 import (
@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/auth"
-	"github.com/Discordia-Grupo-16/api-gateway/internal/bus"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/observability"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/router"
@@ -27,10 +26,6 @@ import (
 // readHeaderTimeout bounds how long a client may take to send its headers,
 // which is what closes the door on slowloris style connections.
 const readHeaderTimeout = 10 * time.Second
-
-// busConnectTimeout bounds the initial connection to the broker. It only
-// applies to BUS_DRIVER=rabbitmq; noop and log never touch the network.
-const busConnectTimeout = 10 * time.Second
 
 // probeTimeout bounds the self health check.
 const probeTimeout = 2 * time.Second
@@ -118,21 +113,11 @@ func run() error {
 		return fmt.Errorf("building the token verifier: %w", err)
 	}
 
-	busCtx, cancelBus := context.WithTimeout(context.Background(), busConnectTimeout)
-	defer cancelBus()
-
-	publisher, err := bus.New(busCtx, cfg.Bus.Driver, logger)
-	if err != nil {
-		return fmt.Errorf("building the event publisher: %w", err)
-	}
-	defer publisher.Close()
-
 	gateway, err := router.New(router.Dependencies{
-		Config:    cfg,
-		Routes:    routes,
-		Verifier:  verifier,
-		Publisher: publisher,
-		Logger:    logger,
+		Config:   cfg,
+		Routes:   routes,
+		Verifier: verifier,
+		Logger:   logger,
 	})
 	if err != nil {
 		return err
@@ -154,7 +139,6 @@ func run() error {
 		Str("addr", server.Addr).
 		Str("environment", cfg.Environment).
 		Int("routes", len(routes.Routes)).
-		Str("bus_driver", cfg.Bus.Driver).
 		Bool("rate_limit", cfg.RateLimit.Enabled).
 		Msg("api gateway starting")
 
