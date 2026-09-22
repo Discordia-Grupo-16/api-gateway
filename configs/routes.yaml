@@ -31,7 +31,7 @@ routes:
   # --- Users: registration and login (stories 1 and 2) ---------------------
   # Authentication endpoints carry a much tighter allowance than the rest of
   # the API: they are the ones worth brute forcing.
-  - path: /api/v1/auth/register
+  - path: /api/v1/users
     methods: [POST]
     service: identity
     auth: public
