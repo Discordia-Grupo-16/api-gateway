@@ -19,9 +19,6 @@ type RevocationChecker interface {
 	// IsRevoked returns true when the given JTI has been blacklisted.
 	// An error means the revocation status is unknown (e.g. Redis is down).
 	IsRevoked(ctx context.Context, jti string) (bool, error)
-
-	// Ping checks whether the backing store is reachable.
-	Ping(ctx context.Context) error
 }
 
 // RedisChecker checks the revocation blacklist stored in a shared Redis
