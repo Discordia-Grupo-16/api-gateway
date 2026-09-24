@@ -32,6 +32,9 @@ const (
 // of `identity` (INF-01); only `sub` and the standard registered claims are
 // assumed to be stable.
 type Claims struct {
+	// ID is the unique token identifier (`jti` claim), used to check
+	// whether the token has been revoked.
+	ID string
 	// Subject is the user id, taken from the `sub` claim.
 	Subject string
 	// Email is taken from the `email` claim when present.
@@ -64,6 +67,7 @@ type tokenClaims struct {
 // merging the singular and plural role claims into one list.
 func (t tokenClaims) toClaims() *Claims {
 	claims := &Claims{
+		ID:      t.RegisteredClaims.ID,
 		Subject: t.Subject,
 		Email:   t.Email,
 		Roles:   slices.Clone(t.Roles),
