@@ -3,6 +3,7 @@ package router_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +45,22 @@ func (p *recordingPublisher) collected() []bus.Envelope {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]bus.Envelope(nil), p.events...)
+}
+
+// fakeChecker is a controllable RevocationChecker for tests.
+type fakeChecker struct {
+	// revoked is the set of JTIs that should be considered revoked.
+	revoked map[string]bool
+	// err, when non-nil, is returned on every IsRevoked call to simulate a
+	// Redis outage.
+	err error
+}
+
+func (f *fakeChecker) IsRevoked(_ context.Context, jti string) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.revoked[jti], nil
 }
 
 // upstreamCall is what a fake upstream service saw.
@@ -104,10 +121,32 @@ func signedToken(t *testing.T, subject string, expiry time.Duration) string {
 	return signed
 }
 
+// signedTokenWithJTI builds a token that also carries a jti claim so the
+// revocation middleware has something to look up.
+func signedTokenWithJTI(t *testing.T, subject, jti string, expiry time.Duration) string {
+	t.Helper()
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub":   subject,
+		"email": "user@discordia.test",
+		"role":  "member",
+		"jti":   jti,
+		"exp":   jwt.NewNumericDate(time.Now().Add(expiry)),
+		"iat":   jwt.NewNumericDate(time.Now()),
+	})
+
+	signed, err := token.SignedString([]byte(testSecret))
+	if err != nil {
+		t.Fatalf("signing the test token: %v", err)
+	}
+	return signed
+}
+
 // testGatewayOptions tweaks the gateway a single test needs.
 type testGatewayOptions struct {
 	rateLimit config.RateLimit
 	routes    []config.Route
+	checker   auth.RevocationChecker
 }
 
 // newGateway assembles a gateway in front of one fake upstream service.
@@ -140,6 +179,7 @@ func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions
 			Routes:   opts.routes,
 		},
 		Verifier:  verifier,
+		Checker:   opts.checker,
 		Publisher: publisher,
 		Logger:    zerolog.Nop(),
 	})
@@ -489,4 +529,72 @@ func waitFor(t *testing.T, condition func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for the expected condition")
+}
+
+func TestRevokedTokenIsRejected(t *testing.T) {
+	upstream, _ := newUpstream(t, http.StatusOK)
+	checker := &fakeChecker{revoked: map[string]bool{"revoked-jti": true}}
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+		routes:  []config.Route{protectedRoute()},
+		checker: checker,
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+	request.Header.Set("Authorization", "Bearer "+signedTokenWithJTI(t, "user-42", "revoked-jti", time.Hour))
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+
+	assertProblem(t, recorder.Result(), http.StatusUnauthorized)
+
+	if got := recorder.Header().Get("WWW-Authenticate"); !strings.Contains(got, "Bearer") {
+		t.Errorf("WWW-Authenticate = %q, want a Bearer challenge", got)
+	}
+}
+
+func TestRevocationCheckFailsOpen(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	checker := &fakeChecker{err: errors.New("redis: connection refused")}
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+		routes:  []config.Route{protectedRoute()},
+		checker: checker,
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+	request.Header.Set("Authorization", "Bearer "+signedTokenWithJTI(t, "user-42", "some-jti", time.Hour))
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: a Redis outage must not deny service (fail open, ADR-0010)", recorder.Code)
+	}
+	if call := lastCall(); call.userID != "user-42" {
+		t.Errorf("upstream X-User-Id = %q, want %q: the verified identity must still be forwarded", call.userID, "user-42")
+	}
+}
+
+func TestTokenWithoutJTISkipsRevocationCheck(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	// A checker that rejects everything: if the middleware calls it, the test
+	// will fail with a 401.
+	checker := &fakeChecker{err: errors.New("should not be called")}
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+		routes:  []config.Route{protectedRoute()},
+		checker: checker,
+	})
+
+	// signedToken (no JTI variant) produces a token without a jti claim.
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+	request.Header.Set("Authorization", "Bearer "+signedToken(t, "user-42", time.Hour))
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: a token without jti must not trigger the revocation check", recorder.Code)
+	}
+	if call := lastCall(); call.userID != "user-42" {
+		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
+	}
 }

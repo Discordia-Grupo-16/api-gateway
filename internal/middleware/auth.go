@@ -41,7 +41,11 @@ func StripIdentityHeaders(next http.Handler) http.Handler {
 
 // Authenticate rejects any request that does not carry a token the verifier
 // trusts, and puts the resulting identity in the request context.
-func Authenticate(verifier auth.Verifier, source TokenSource) func(http.Handler) http.Handler {
+//
+// When checker is non-nil, verified tokens are also checked against the
+// revocation blacklist. A Redis failure is treated as fail-open:
+// the request proceeds and a warning is logged.
+func Authenticate(verifier auth.Verifier, source TokenSource, checker auth.RevocationChecker) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, err := extractToken(r, source)
@@ -54,6 +58,19 @@ func Authenticate(verifier auth.Verifier, source TokenSource) func(http.Handler)
 			if err != nil {
 				unauthorized(w, r, "invalid_token", err)
 				return
+			}
+
+			if checker != nil && claims.ID != "" {
+				revoked, rErr := checker.IsRevoked(r.Context(), claims.ID)
+				if rErr != nil {
+					logger := observability.Logger(r.Context())
+					logger.Warn().Err(rErr).
+						Str("jti", claims.ID).
+						Msg("revocation check failed, proceeding (fail open)")
+				} else if revoked {
+					unauthorized(w, r, "invalid_token", errors.New("token has been revoked"))
+					return
+				}
 			}
 
 			next.ServeHTTP(w, r.WithContext(auth.WithClaims(r.Context(), claims)))

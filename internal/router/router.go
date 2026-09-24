@@ -36,6 +36,7 @@ type Dependencies struct {
 	Config    config.Config
 	Routes    config.RouteTable
 	Verifier  auth.Verifier
+	Checker   auth.RevocationChecker
 	Publisher bus.Publisher
 	Logger    zerolog.Logger
 }
@@ -183,7 +184,7 @@ func (g *Gateway) routeMiddleware(route config.Route, deps Dependencies) []func(
 		if route.WebSocket {
 			source = middleware.TokenFromHeaderOrQuery
 		}
-		chain = append(chain, middleware.Authenticate(deps.Verifier, source))
+		chain = append(chain, middleware.Authenticate(deps.Verifier, source, deps.Checker))
 	}
 
 	if rule := route.RateLimit; rule != nil {

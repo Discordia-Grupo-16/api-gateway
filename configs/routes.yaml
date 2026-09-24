@@ -31,7 +31,7 @@ routes:
   # --- Users: registration and login (stories 1 and 2) ---------------------
   # Authentication endpoints carry a much tighter allowance than the rest of
   # the API: they are the ones worth brute forcing.
-  - path: /api/v1/auth/register
+  - path: /api/v1/users
     methods: [POST]
     service: identity
     auth: public
@@ -51,9 +51,28 @@ routes:
       requests: 5
       window: 1m
 
+  - path: /api/v1/sessions
+    methods: [POST, DELETE]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    publish: gateway.auth.login.attempted
+    rate_limit:
+      requests: 5
+      window: 1m
+
   # Session refresh is a non-functional requirement, not a user story: a client
   # renews its token without asking the user to log in again.
   - path: /api/v1/auth/refresh
+    methods: [POST]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 20
+      window: 1m
+
+  - path: /api/v1/sessions/refresh
     methods: [POST]
     service: identity
     auth: public
