@@ -50,6 +50,7 @@ type Config struct {
 	JWT       JWT
 	CORS      CORS
 	Bus       Bus
+	Redis     Redis
 	RateLimit RateLimit
 }
 
@@ -82,6 +83,20 @@ type Bus struct {
 	Driver   string
 	URL      string
 	Exchange string
+}
+
+// Redis holds the connection settings for the shared Redis used by the token
+// revocation blacklist (ADR-0010).
+type Redis struct {
+	Host     string
+	Port     string
+	Password string
+	DB       int
+}
+
+// Addr returns the "host:port" dial address for the Redis client.
+func (r Redis) Addr() string {
+	return r.Host + ":" + r.Port
 }
 
 // Addr returns the "host:port" the HTTP server must listen on.
@@ -123,6 +138,12 @@ func Load() (Config, error) {
 			Driver:   strings.ToLower(env("BUS_DRIVER", BusLog)),
 			URL:      env("BUS_URL", ""),
 			Exchange: env("BUS_EXCHANGE", "discordia.events"),
+		},
+		Redis: Redis{
+			Host:     env("REDIS_HOST", ""),
+			Port:     env("REDIS_PORT", ""),
+			Password: env("REDIS_PASSWORD", ""),
+			DB:       number("REDIS_DB", 0),
 		},
 		RateLimit: RateLimit{
 			Enabled:  boolean("RATE_LIMIT_ENABLED", true),

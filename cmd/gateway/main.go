@@ -114,6 +114,9 @@ func run() error {
 		return fmt.Errorf("building the token verifier: %w", err)
 	}
 
+	checker := auth.NewRedisChecker(cfg.Redis)
+	defer checker.Close()
+
 	publisher, err := bus.New(cfg.Bus, logger)
 	if err != nil {
 		return fmt.Errorf("building the event publisher: %w", err)
@@ -124,6 +127,7 @@ func run() error {
 		Config:    cfg,
 		Routes:    routes,
 		Verifier:  verifier,
+		Checker:   checker,
 		Publisher: publisher,
 		Logger:    logger,
 	})
@@ -148,6 +152,7 @@ func run() error {
 		Str("environment", cfg.Environment).
 		Int("routes", len(routes.Routes)).
 		Str("bus_driver", cfg.Bus.Driver).
+		Str("redis", cfg.Redis.Addr()).
 		Bool("rate_limit", cfg.RateLimit.Enabled).
 		Msg("api gateway starting")
 
