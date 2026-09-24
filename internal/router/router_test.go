@@ -19,6 +19,7 @@ import (
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/router"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 )
 
@@ -345,19 +346,42 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	}
 }
 
-func TestNonWebSocketRouteDoesNotForwardCorrelationID(t *testing.T) {
+// `community` also reads X-Correlation-Id and publishes it as the correlationId
+// of its events; without it the envelope is rejected and chat's authorization
+// projection never sees the event. Every route has to forward it, not just the
+// WebSocket one.
+func TestEveryRouteForwardsTheCorrelationIDAsAUUID(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
 	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
 
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
 
-	// X-Correlation-Id is specific to the WebSocket proxy exception
-	// (ADR-0008): a plain HTTP route has no long-lived connection whose logs
-	// need tying together this way, and chat is the only upstream that reads
-	// this header today.
-	if call := lastCall(); call.correlationID != "" {
-		t.Errorf("upstream X-Correlation-Id = %q, want empty on a non-WebSocket route", call.correlationID)
+	call := lastCall()
+	echoed := recorder.Result().Header.Get(observability.RequestIDHeader)
+	if call.correlationID == "" || call.correlationID != echoed {
+		t.Errorf("upstream X-Correlation-Id = %q, want the id echoed to the client (%q)", call.correlationID, echoed)
+	}
+	if _, err := uuid.Parse(call.correlationID); err != nil {
+		t.Errorf("upstream X-Correlation-Id = %q, want a UUID: the bus rejects any other", call.correlationID)
+	}
+}
+
+func TestClientSuppliedCorrelationIDIsDiscarded(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	request.Header.Set(observability.CorrelationIDHeader, "forged-by-the-client")
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+
+	call := lastCall()
+	if call.correlationID == "forged-by-the-client" {
+		t.Fatal("a client managed to choose the correlation id the services see")
+	}
+	if echoed := recorder.Result().Header.Get(observability.RequestIDHeader); call.correlationID != echoed {
+		t.Errorf("upstream X-Correlation-Id = %q, want the gateway's own id (%q)", call.correlationID, echoed)
 	}
 }
 

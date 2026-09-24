@@ -221,6 +221,12 @@ details, served as `application/problem+json`:
 present on every log line for that request — a user reporting a failure hands us
 the key to find it.
 
+It is always a UUID: a client may send its own `X-Request-ID`, but anything that
+is not a UUID is replaced by a generated one. The gateway forwards the same
+value to every upstream as `X-Correlation-Id`, which is the name `community` and
+`chat` read and the one that ends up as the `correlationId` of the events they
+publish. A `X-Correlation-Id` sent by the client is dropped.
+
 | Status | When |
 | --- | --- |
 | `401` | Missing, malformed or untrusted token |
