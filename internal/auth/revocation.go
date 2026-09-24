@@ -8,10 +8,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// keyPrefix is the Redis key namespace shared with `identity`.
-// Identity writes "revoked:<jti>" on logout; the gateway reads it here.
-const keyPrefix = "revoked:"
-
 // RevocationChecker reports whether a token has been revoked.
 //
 // The interface exists so the middleware stays testable without a live Redis.
@@ -42,7 +38,7 @@ func NewRedisChecker(cfg config.Redis) *RedisChecker {
 
 // IsRevoked returns true when the JTI has been blacklisted by `identity`.
 func (r *RedisChecker) IsRevoked(ctx context.Context, jti string) (bool, error) {
-	n, err := r.client.Exists(ctx, keyPrefix+jti).Result()
+	n, err := r.client.Exists(ctx, jti).Result()
 	if err != nil {
 		return false, fmt.Errorf("checking revocation for jti %q: %w", jti, err)
 	}
