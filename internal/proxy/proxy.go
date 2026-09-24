@@ -153,6 +153,14 @@ func (h *Handler) rewrite(request *httputil.ProxyRequest) {
 			outbound.Header.Set(auth.HeaderUserRoles, strings.Join(claims.Roles, ","))
 		}
 	}
+
+	// ADR-0008's proxy exception: `chat` reads X-Correlation-Id on the WS
+	// handshake, not X-Request-ID (SCRUM-141). Same value, different name,
+	// so a single id ties the gateway's handshake log line to chat's
+	// connection-opened log line.
+	if h.route.WebSocket {
+		outbound.Header.Set(observability.CorrelationIDHeader, observability.RequestID(request.In.Context()))
+	}
 }
 
 // recordResponse feeds the breaker and publishes the route's event.

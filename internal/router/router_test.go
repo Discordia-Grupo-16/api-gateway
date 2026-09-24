@@ -48,11 +48,12 @@ func (p *recordingPublisher) collected() []bus.Envelope {
 
 // upstreamCall is what a fake upstream service saw.
 type upstreamCall struct {
-	path      string
-	query     string
-	userID    string
-	roles     string
-	requestID string
+	path          string
+	query         string
+	userID        string
+	roles         string
+	requestID     string
+	correlationID string
 }
 
 // newUpstream starts a fake service that records the last call it received.
@@ -65,11 +66,12 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		last = upstreamCall{
-			path:      r.URL.Path,
-			query:     r.URL.RawQuery,
-			userID:    r.Header.Get(auth.HeaderUserID),
-			roles:     r.Header.Get(auth.HeaderUserRoles),
-			requestID: r.Header.Get(observability.RequestIDHeader),
+			path:          r.URL.Path,
+			query:         r.URL.RawQuery,
+			userID:        r.Header.Get(auth.HeaderUserID),
+			roles:         r.Header.Get(auth.HeaderUserRoles),
+			requestID:     r.Header.Get(observability.RequestIDHeader),
+			correlationID: r.Header.Get(observability.CorrelationIDHeader),
 		}
 		mu.Unlock()
 
@@ -328,6 +330,34 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	}
 	if call.userID != "user-42" {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
+	}
+
+	// SCRUM-141: `chat` reads X-Correlation-Id on the handshake (ADR-0008),
+	// and it has to be the same id the gateway logged and echoed to the
+	// client, so the two sides' logs can be tied together.
+	echoed := recorder.Result().Header.Get(observability.RequestIDHeader)
+	if echoed == "" {
+		t.Fatalf("response %s was empty, want a generated id", observability.RequestIDHeader)
+	}
+	if call.correlationID != echoed {
+		t.Errorf("upstream X-Correlation-Id = %q, want the same id echoed to the client (%q)",
+			call.correlationID, echoed)
+	}
+}
+
+func TestNonWebSocketRouteDoesNotForwardCorrelationID(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
+
+	// X-Correlation-Id is specific to the WebSocket proxy exception
+	// (ADR-0008): a plain HTTP route has no long-lived connection whose logs
+	// need tying together this way, and chat is the only upstream that reads
+	// this header today.
+	if call := lastCall(); call.correlationID != "" {
+		t.Errorf("upstream X-Correlation-Id = %q, want empty on a non-WebSocket route", call.correlationID)
 	}
 }
 
