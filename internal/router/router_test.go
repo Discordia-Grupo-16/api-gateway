@@ -307,7 +307,7 @@ func TestExpiredTokenIsRejected(t *testing.T) {
 func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
 	route := config.Route{
-		Path:        "/api/v1/channels/{channelId}/ws",
+		Path:        "/api/v1/ws",
 		Methods:     []string{"GET"},
 		Service:     "identity",
 		Auth:        config.AuthRequired,
@@ -316,7 +316,7 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	}
 	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{route}})
 
-	target := "/api/v1/channels/7/ws?" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
+	target := "/api/v1/ws?" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
 

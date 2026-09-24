@@ -153,7 +153,7 @@ func TestRetryDoesNotReplayProtocolUpgrades(t *testing.T) {
 	transport := &flakyTransport{failures: 2}
 	client := &RetryTransport{Base: transport, MaxAttempts: 3, BaseDelay: time.Millisecond}
 
-	request := httptest.NewRequest(http.MethodGet, "/channels/7/ws", nil)
+	request := httptest.NewRequest(http.MethodGet, "/ws", nil)
 	request.Header.Set("Connection", "Upgrade")
 	request.Header.Set("Upgrade", "websocket")
 
