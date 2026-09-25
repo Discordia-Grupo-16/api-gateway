@@ -159,7 +159,10 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
-  - path: /api/v1/channels/{channelId}/ws
+  # One socket per user, not per channel: chat multiplexes every channel of
+  # the user's servers over it and each frame carries its channelId
+  # (chat's openapi.yaml, GET /api/v1/ws).
+  - path: /api/v1/ws
     methods: [GET]
     service: chat
     auth: required
