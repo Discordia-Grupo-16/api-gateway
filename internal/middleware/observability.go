@@ -15,18 +15,17 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// maxRequestIDLength bounds an id accepted from a client.
-const maxRequestIDLength = 64
-
-// RequestID gives every request a correlation id, reusing the incoming one when
-// the client already provides a sane value and generating one otherwise.
+// RequestID gives every request a correlation id, reusing the incoming one only
+// when the client already provides a UUID and generating one otherwise.
 //
-// The id is stored in the context, echoed back to the client and later
-// forwarded to the upstream service, so a single call can be traced end to end
-// across the whole system.
+// It has to be a UUID because the id is forwarded as X-Correlation-Id and ends
+// up in the envelope of the events the services publish, and the bus rejects an
+// envelope whose correlationId is not one. The id is stored in the context,
+// echoed back to the client and forwarded to the upstream service, so a single
+// call can be traced end to end across the whole system.
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := sanitizeRequestID(r.Header.Get(observability.RequestIDHeader))
+		id := parseRequestID(r.Header.Get(observability.RequestIDHeader))
 		if id == "" {
 			id = uuid.NewString()
 		}
@@ -38,18 +37,15 @@ func RequestID(next http.Handler) http.Handler {
 	})
 }
 
-// sanitizeRequestID accepts only short, printable, non-whitespace ids. Anything
-// else is discarded so a client cannot forge log entries through this header.
-func sanitizeRequestID(id string) string {
-	if len(id) == 0 || len(id) > maxRequestIDLength {
+// parseRequestID returns the canonical form of id when it is a UUID and ""
+// when it is anything else. Emitting the canonical form, never the raw header,
+// also keeps a client from forging log entries through this header.
+func parseRequestID(id string) string {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
 		return ""
 	}
-	for _, char := range id {
-		if char <= ' ' || char > '~' {
-			return ""
-		}
-	}
-	return id
+	return parsed.String()
 }
 
 // InjectLogger attaches a request scoped logger, tagged with the correlation

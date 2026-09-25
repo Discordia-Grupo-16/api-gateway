@@ -51,9 +51,28 @@ routes:
       requests: 5
       window: 1m
 
+  - path: /api/v1/sessions
+    methods: [POST, DELETE]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    publish: gateway.auth.login.attempted
+    rate_limit:
+      requests: 5
+      window: 1m
+
   # Session refresh is a non-functional requirement, not a user story: a client
   # renews its token without asking the user to log in again.
   - path: /api/v1/auth/refresh
+    methods: [POST]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 20
+      window: 1m
+
+  - path: /api/v1/sessions/refresh
     methods: [POST]
     service: identity
     auth: public
@@ -73,14 +92,14 @@ routes:
     strip_prefix: /api/v1
 
   # --- Servers: create, leave (stories 6 and 9) ----------------------------
-  - path: /api/v1/servers
+  - path: /api/v1/servers/
     methods: [GET, POST]
     service: community
     auth: required
     strip_prefix: /api/v1
 
   - path: /api/v1/servers/{serverId}
-    methods: [GET]
+    methods: [GET, DELETE]
     service: community
     auth: required
     strip_prefix: /api/v1
@@ -92,14 +111,20 @@ routes:
     strip_prefix: /api/v1
 
   # --- Invitations: generate and accept (stories 7 and 8) ------------------
-  - path: /api/v1/servers/{serverId}/invites
-    methods: [POST]
+  - path: /api/v1/servers/{serverId}/invitations/
+    methods: [GET, POST]
     service: community
     auth: required
     strip_prefix: /api/v1
     rate_limit:
       requests: 30
       window: 1m
+
+  - path: /api/v1/servers/{serverId}/invitations/{inviteCode}
+    methods: [DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
 
   - path: /api/v1/invites/{inviteCode}/accept
     methods: [POST]
@@ -108,14 +133,21 @@ routes:
     strip_prefix: /api/v1
 
   # --- Channels: create, edit, delete (stories 11, 12 and 13) --------------
-  - path: /api/v1/servers/{serverId}/channels
+  - path: /api/v1/servers/{serverId}/channels/
     methods: [GET, POST]
     service: community
     auth: required
     strip_prefix: /api/v1
 
-  - path: /api/v1/channels/{channelId}
+  - path: /api/v1/servers/{serverId}/channels/{channelId}
     methods: [PATCH, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Roles (stories 14) --------------------------------------------------
+  - path: /api/v1/servers/{serverId}/roles/
+    methods: [GET, POST]
     service: community
     auth: required
     strip_prefix: /api/v1

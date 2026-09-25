@@ -154,12 +154,13 @@ func (h *Handler) rewrite(request *httputil.ProxyRequest) {
 		}
 	}
 
-	// ADR-0008's proxy exception: `chat` reads X-Correlation-Id on the WS
-	// handshake, not X-Request-ID (SCRUM-141). Same value, different name,
-	// so a single id ties the gateway's handshake log line to chat's
-	// connection-opened log line.
-	if h.route.WebSocket {
-		outbound.Header.Set(observability.CorrelationIDHeader, observability.RequestID(request.In.Context()))
+	// `community` and `chat` read X-Correlation-Id, not X-Request-ID
+	// (SCRUM-141). Same value under the name they expect, so one id ties the
+	// gateway's log line to the services' and to the events they publish. A
+	// copy sent by the client is dropped first: only the gateway assigns it.
+	outbound.Header.Del(observability.CorrelationIDHeader)
+	if id := observability.RequestID(request.In.Context()); id != "" {
+		outbound.Header.Set(observability.CorrelationIDHeader, id)
 	}
 }
 
