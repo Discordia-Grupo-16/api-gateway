@@ -20,6 +20,7 @@ import (
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/router"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 )
 
@@ -65,11 +66,12 @@ func (f *fakeChecker) IsRevoked(_ context.Context, jti string) (bool, error) {
 
 // upstreamCall is what a fake upstream service saw.
 type upstreamCall struct {
-	path      string
-	query     string
-	userID    string
-	roles     string
-	requestID string
+	path          string
+	query         string
+	userID        string
+	roles         string
+	requestID     string
+	correlationID string
 }
 
 // newUpstream starts a fake service that records the last call it received.
@@ -82,11 +84,12 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		last = upstreamCall{
-			path:      r.URL.Path,
-			query:     r.URL.RawQuery,
-			userID:    r.Header.Get(auth.HeaderUserID),
-			roles:     r.Header.Get(auth.HeaderUserRoles),
-			requestID: r.Header.Get(observability.RequestIDHeader),
+			path:          r.URL.Path,
+			query:         r.URL.RawQuery,
+			userID:        r.Header.Get(auth.HeaderUserID),
+			roles:         r.Header.Get(auth.HeaderUserRoles),
+			requestID:     r.Header.Get(observability.RequestIDHeader),
+			correlationID: r.Header.Get(observability.CorrelationIDHeader),
 		}
 		mu.Unlock()
 
@@ -368,6 +371,57 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	}
 	if call.userID != "user-42" {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
+	}
+
+	// SCRUM-141: `chat` reads X-Correlation-Id on the handshake (ADR-0008),
+	// and it has to be the same id the gateway logged and echoed to the
+	// client, so the two sides' logs can be tied together.
+	echoed := recorder.Result().Header.Get(observability.RequestIDHeader)
+	if echoed == "" {
+		t.Fatalf("response %s was empty, want a generated id", observability.RequestIDHeader)
+	}
+	if call.correlationID != echoed {
+		t.Errorf("upstream X-Correlation-Id = %q, want the same id echoed to the client (%q)",
+			call.correlationID, echoed)
+	}
+}
+
+// `community` also reads X-Correlation-Id and publishes it as the correlationId
+// of its events; without it the envelope is rejected and chat's authorization
+// projection never sees the event. Every route has to forward it, not just the
+// WebSocket one.
+func TestEveryRouteForwardsTheCorrelationIDAsAUUID(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
+
+	call := lastCall()
+	echoed := recorder.Result().Header.Get(observability.RequestIDHeader)
+	if call.correlationID == "" || call.correlationID != echoed {
+		t.Errorf("upstream X-Correlation-Id = %q, want the id echoed to the client (%q)", call.correlationID, echoed)
+	}
+	if _, err := uuid.Parse(call.correlationID); err != nil {
+		t.Errorf("upstream X-Correlation-Id = %q, want a UUID: the bus rejects any other", call.correlationID)
+	}
+}
+
+func TestClientSuppliedCorrelationIDIsDiscarded(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	request.Header.Set(observability.CorrelationIDHeader, "forged-by-the-client")
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+
+	call := lastCall()
+	if call.correlationID == "forged-by-the-client" {
+		t.Fatal("a client managed to choose the correlation id the services see")
+	}
+	if echoed := recorder.Result().Header.Get(observability.RequestIDHeader); call.correlationID != echoed {
+		t.Errorf("upstream X-Correlation-Id = %q, want the gateway's own id (%q)", call.correlationID, echoed)
 	}
 }
 

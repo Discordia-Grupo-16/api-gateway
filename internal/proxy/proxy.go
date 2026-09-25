@@ -153,6 +153,15 @@ func (h *Handler) rewrite(request *httputil.ProxyRequest) {
 			outbound.Header.Set(auth.HeaderUserRoles, strings.Join(claims.Roles, ","))
 		}
 	}
+
+	// `community` and `chat` read X-Correlation-Id, not X-Request-ID
+	// (SCRUM-141). Same value under the name they expect, so one id ties the
+	// gateway's log line to the services' and to the events they publish. A
+	// copy sent by the client is dropped first: only the gateway assigns it.
+	outbound.Header.Del(observability.CorrelationIDHeader)
+	if id := observability.RequestID(request.In.Context()); id != "" {
+		outbound.Header.Set(observability.CorrelationIDHeader, id)
+	}
 }
 
 // recordResponse feeds the breaker and publishes the route's event.

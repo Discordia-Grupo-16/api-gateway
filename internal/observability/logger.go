@@ -17,6 +17,13 @@ import (
 // response. Downstream services are expected to propagate it unchanged.
 const RequestIDHeader = "X-Request-ID"
 
+// CorrelationIDHeader is the header the gateway uses to forward the same
+// correlation id to every upstream (SCRUM-141). It carries the identical value
+// as RequestIDHeader; the name differs because `community` and `chat` read
+// X-Correlation-Id specifically, not X-Request-ID, which they do not know
+// about. The id is always a UUID: the bus rejects any other correlationId.
+const CorrelationIDHeader = "X-Correlation-Id"
+
 // contextKey is unexported so no other package can collide with our keys.
 type contextKey int
 
