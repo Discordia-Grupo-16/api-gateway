@@ -34,7 +34,10 @@ type Dependencies struct {
 	Config   config.Config
 	Routes   config.RouteTable
 	Verifier auth.Verifier
-	Logger   zerolog.Logger
+	// Checker is the token revocation blacklist (ADR-0010). A nil checker
+	// skips the lookup, which is what keeps the tests free of a live Redis.
+	Checker auth.RevocationChecker
+	Logger  zerolog.Logger
 }
 
 // Gateway is the assembled HTTP handler plus the resources it owns.
@@ -111,9 +114,12 @@ func New(deps Dependencies) (*Gateway, error) {
 	root.Get(pathLive, health.Live)
 	// The gateway has no dependency that gates readiness: it holds no database
 	// and no broker connection, and the route table is already loaded by the
-	// time this handler is reachable. Upstream health is reported, never
-	// gating: a dead `community` must not pull the gateway out of rotation
-	// while it can still route and authenticate everything else.
+	// time this handler is reachable. Redis is not one either, deliberately:
+	// the revocation lookup fails open (ADR-0010), so an unreachable blacklist
+	// degrades one check rather than stopping the gateway from serving.
+	// Upstream health is reported, never gating: a dead `community` must not
+	// pull the gateway out of rotation while it can still route and
+	// authenticate everything else.
 	root.Get(pathReady, health.Ready(nil, gateway.upstreams))
 
 	if err := gateway.mount(root, deps); err != nil {
@@ -191,7 +197,7 @@ func (g *Gateway) routeMiddleware(route config.Route, deps Dependencies) []func(
 		if route.WebSocket {
 			source = middleware.TokenFromHeaderOrQuery
 		}
-		chain = append(chain, middleware.Authenticate(deps.Verifier, source))
+		chain = append(chain, middleware.Authenticate(deps.Verifier, source, deps.Checker))
 	}
 
 	if rule := route.RateLimit; rule != nil {

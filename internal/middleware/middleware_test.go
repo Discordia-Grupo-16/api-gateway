@@ -41,6 +41,19 @@ func TestCorrelationIDReusesAnIncomingUUID(t *testing.T) {
 	}
 }
 
+func TestCorrelationIDIsEmittedInCanonicalForm(t *testing.T) {
+	var seen http.Request
+	handler := middleware.CorrelationID(ok(&seen))
+
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set(observability.CorrelationIDHeader, "5126799A-0938-4706-93ED-B12DBC7E7726")
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+
+	if got := observability.CorrelationID(seen.Context()); got != "5126799a-0938-4706-93ed-b12dbc7e7726" {
+		t.Errorf("correlation id = %q, want the lower case canonical form the bus accepts", got)
+	}
+}
+
 func TestCorrelationIDIsAlwaysAUUID(t *testing.T) {
 	// ADR-0009 requires the correlation id to be a UUID, because services copy
 	// it into the `correlationId` of the event envelope, which validates it.
@@ -50,6 +63,7 @@ func TestCorrelationIDIsAlwaysAUUID(t *testing.T) {
 		name     string
 		incoming string
 	}{
+		{"sane but not a uuid", "trace-from-the-client"},
 		{"newline injection", "abc\ndef"},
 		{"control characters", "abc\x00def"},
 		{"non ascii", "abcédef"},

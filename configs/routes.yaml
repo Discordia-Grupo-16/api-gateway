@@ -50,6 +50,8 @@ routes:
       requests: 5
       window: 1m
 
+  # Logout needs a verified token: ADR-0010 revokes the caller's own jti, so
+  # the gateway has to know whose session it is before forwarding.
   - path: /api/v1/sessions
     methods: [DELETE]
     service: identity
@@ -61,6 +63,9 @@ routes:
     service: identity
     auth: public
     strip_prefix: /api/v1
+    rate_limit:
+      requests: 20
+      window: 1m
 
   # TODO(CP2): password recovery (story 3) is not in api-gateway.yaml yet. The
   # assignment requires it to carry the same per-IP/per-account limiting.
@@ -81,16 +86,19 @@ routes:
     timeout: 30s
 
   # --- Servers (stories 6 and 9) ---------------------------------------------
+  # The trailing slash is what `community` actually serves: its routers mount a
+  # "/" route under a "/servers" prefix, so FastAPI matches "/servers/". The
+  # clients call it the same way; the contract's slashless form 404s today.
   # multipart upload (server icon): 30s, same reason as the avatar above.
-  - path: /api/v1/servers
-    methods: [POST]
+  - path: /api/v1/servers/
+    methods: [GET, POST]
     service: community
     auth: required
     strip_prefix: /api/v1
     timeout: 30s
 
   - path: /api/v1/servers/{serverId}
-    methods: [GET]
+    methods: [GET, DELETE]
     service: community
     auth: required
     strip_prefix: /api/v1
@@ -102,8 +110,12 @@ routes:
     strip_prefix: /api/v1
 
   # --- Invitations (stories 7 and 8) -----------------------------------------
-  - path: /api/v1/servers/{serverId}/invites
-    methods: [POST]
+  # `community` serves these under /invitations and accepts a code at
+  # /invites/{code}/accept. The contract still says /invites/{inviteId}; the
+  # mismatch is tracked against INF-01 and the implementation wins here,
+  # because these are the paths the deployed demo exercises.
+  - path: /api/v1/servers/{serverId}/invitations/
+    methods: [GET, POST]
     service: community
     auth: required
     strip_prefix: /api/v1
@@ -112,26 +124,20 @@ routes:
       requests: 30
       window: 1m
 
-  - path: /api/v1/servers/{serverId}/invites/{inviteId}
+  - path: /api/v1/servers/{serverId}/invitations/{inviteCode}
     methods: [DELETE]
     service: community
     auth: required
     strip_prefix: /api/v1
 
-  - path: /api/v1/invites/{code}
-    methods: [GET]
-    service: community
-    auth: public
-    strip_prefix: /api/v1
-
-  - path: /api/v1/invites/{code}
+  - path: /api/v1/invites/{inviteCode}/accept
     methods: [POST]
     service: community
     auth: required
     strip_prefix: /api/v1
 
   # --- Channels (stories 11, 12 and 13) --------------------------------------
-  - path: /api/v1/servers/{serverId}/channels
+  - path: /api/v1/servers/{serverId}/channels/
     methods: [GET, POST]
     service: community
     auth: required
@@ -143,7 +149,23 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Roles (story 21, started ahead of the rest of the epic) ---------------
+  - path: /api/v1/servers/{serverId}/roles/
+    methods: [GET, POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Messaging (story 15) ---------------------------------------------------
+  # Message history is CP2 (story 16, "Historial y reconexión"): it is in the
+  # gateway contract but chat does not serve it yet, so a call here gets an
+  # honest 404 from chat rather than a route that silently does not exist.
+  - path: /api/v1/channels/{channelId}/messages
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # One socket per user, not per channel: the channelId travels inside the
   # MessageSendFrame. Path and shape follow chat-and-real-time's own contract
   # and ADR-0008; the copy in discordia-docs/arquitectura/contratos/chat.yaml
@@ -154,12 +176,3 @@ routes:
     auth: required
     strip_prefix: /api/v1
     websocket: true
-
-  # Message history is CP2 (story 16, "Historial y reconexión"): it is in the
-  # gateway contract but chat does not serve it yet, so a call here gets an
-  # honest 404 from chat rather than a route that silently does not exist.
-  - path: /api/v1/channels/{channelId}/messages
-    methods: [GET]
-    service: chat
-    auth: required
-    strip_prefix: /api/v1

@@ -38,6 +38,9 @@ const (
 // required there, so a token missing any of them is rejected during
 // verification rather than reaching here with a zero value.
 type Claims struct {
+	// ID is the unique token identifier (`jti` claim), used to check
+	// whether the token has been revoked.
+	ID string
 	// Subject is the user id, taken from the `sub` claim.
 	Subject string
 	// Role is the platform-wide role (RoleUser or RoleStaff), taken from the
@@ -63,6 +66,7 @@ type tokenClaims struct {
 // toClaims converts the parsed payload into the gateway's identity type.
 func (t tokenClaims) toClaims() *Claims {
 	claims := &Claims{
+		ID:      t.RegisteredClaims.ID,
 		Subject: t.Subject,
 		Role:    t.Role,
 	}

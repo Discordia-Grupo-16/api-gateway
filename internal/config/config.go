@@ -45,8 +45,24 @@ type Config struct {
 
 	JWT            JWT
 	CORS           CORS
+	Redis          Redis
 	RateLimit      RateLimit
 	CircuitBreaker CircuitBreaker
+}
+
+// Redis holds the connection settings for the shared Redis that backs the
+// token revocation blacklist (ADR-0010). `identity` writes a revoked jti there
+// on logout; the gateway reads it on every authenticated request.
+type Redis struct {
+	Host     string
+	Port     string
+	Password string
+	DB       int
+}
+
+// Addr returns the "host:port" dial address for the Redis client.
+func (r Redis) Addr() string {
+	return r.Host + ":" + r.Port
 }
 
 // CircuitBreaker is the policy that stops the gateway from calling an upstream
@@ -119,6 +135,12 @@ func Load() (Config, error) {
 		},
 		CORS: CORS{
 			AllowedOrigins: list("CORS_ALLOWED_ORIGINS"),
+		},
+		Redis: Redis{
+			Host:     env("REDIS_HOST", ""),
+			Port:     env("REDIS_PORT", ""),
+			Password: env("REDIS_PASSWORD", ""),
+			DB:       number("REDIS_DB", 0),
 		},
 		RateLimit: RateLimit{
 			Enabled:  boolean("RATE_LIMIT_ENABLED", true),

@@ -113,10 +113,16 @@ func run() error {
 		return fmt.Errorf("building the token verifier: %w", err)
 	}
 
+	// The revocation blacklist (ADR-0010): `identity` writes a revoked jti to
+	// Redis on logout and the gateway refuses it from then on.
+	checker := auth.NewRedisChecker(cfg.Redis)
+	defer func() { _ = checker.Close() }()
+
 	gateway, err := router.New(router.Dependencies{
 		Config:   cfg,
 		Routes:   routes,
 		Verifier: verifier,
+		Checker:  checker,
 		Logger:   logger,
 	})
 	if err != nil {
@@ -139,6 +145,7 @@ func run() error {
 		Str("addr", server.Addr).
 		Str("environment", cfg.Environment).
 		Int("routes", len(routes.Routes)).
+		Str("redis", cfg.Redis.Addr()).
 		Bool("rate_limit", cfg.RateLimit.Enabled).
 		Msg("api gateway starting")
 

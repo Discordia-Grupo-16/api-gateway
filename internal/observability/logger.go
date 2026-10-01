@@ -17,6 +17,9 @@ import (
 // copy its value into the `correlationId` of every event that derives from
 // the request, which is what makes one user action traceable across all eight
 // of them.
+// It is also the name `community` and `chat` read (SCRUM-141), so the single
+// header serves both the client and every upstream. The id is always a UUID:
+// the bus rejects any other correlationId.
 const CorrelationIDHeader = "X-Correlation-Id"
 
 // contextKey is unexported so no other package can collide with our keys.

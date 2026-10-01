@@ -39,6 +39,9 @@ func CorrelationID(next http.Handler) http.Handler {
 }
 
 // canonicalUUID returns id in canonical form, or "" when it is not a UUID.
+//
+// Emitting the canonical form rather than the raw header is also what keeps a
+// client from forging log entries through it.
 func canonicalUUID(id string) string {
 	parsed, err := uuid.Parse(id)
 	if err != nil {
