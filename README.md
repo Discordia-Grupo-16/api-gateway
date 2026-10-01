@@ -32,7 +32,7 @@ and routed to the microservice that owns it.
 | Responsibility | How |
 | --- | --- |
 | **Routing** | A declarative table maps each public path to an upstream service |
-| **Session token validation** | Verifies the JWT and forwards the identity as headers the upstream can trust |
+| **Session token validation** | Verifies the JWT, checks it against the revocation blacklist (ADR-0010) and forwards the identity as headers the upstream can trust |
 | **Rate limiting** | A global allowance plus a tighter one per route, keyed by user or by IP |
 | **Resilience** | Retry on safe methods and a circuit breaker per service |
 | **Observability** | Correlation id, structured logs with configurable levels, `/livez` and `/readyz` |
@@ -163,6 +163,8 @@ that matter most:
 | `CIRCUIT_BREAKER_FAILURE_THRESHOLD` | `5` | Consecutive failures that open a breaker |
 | `CIRCUIT_BREAKER_COOLDOWN` | `30s` | How long it stays open before probing |
 | `TRUST_PROXY_HEADERS` | `false` | Only enable behind a load balancer that sets `X-Forwarded-For` |
+| `REDIS_HOST` / `REDIS_PORT` | — | The revocation blacklist `identity` writes on logout (ADR-0010) |
+| `REDIS_PASSWORD` / `REDIS_DB` | — / `0` | Credentials for that same instance |
 
 The gateway **validates its configuration at startup and reports every problem
 at once**, so a bad deployment fails immediately with a complete diagnosis
@@ -173,7 +175,7 @@ instead of one error per restart.
 Adding an endpoint is a change to `configs/routes.yaml` — no Go code:
 
 ```yaml
-- path: /api/v1/servers/{serverId}/channels
+- path: /api/v1/servers/{serverId}/channels/
   methods: [GET, POST]
   service: community        # key under `services`
   auth: required            # `public` or `required`
@@ -251,11 +253,11 @@ details, served as `application/problem+json`:
 present on every log line for that request — a user reporting a failure hands us
 the key to find it.
 
-It is always a UUID: a client may send its own `X-Request-ID`, but anything that
-is not a UUID is replaced by a generated one. The gateway forwards the same
-value to every upstream as `X-Correlation-Id`, which is the name `community` and
-`chat` read and the one that ends up as the `correlationId` of the events they
-publish. A `X-Correlation-Id` sent by the client is dropped.
+It is always a UUID: a client may send its own `X-Correlation-Id` to continue a
+trace started elsewhere, but anything that is not a UUID is replaced by a
+generated one. The gateway forwards that value to every upstream under the same
+name, which is what `community` and `chat` read and what ends up as the
+`correlationId` of the events they publish.
 
 | Status | When |
 | --- | --- |
