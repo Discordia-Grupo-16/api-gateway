@@ -9,6 +9,7 @@ import (
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/middleware"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/observability"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 )
 
@@ -20,29 +21,45 @@ func ok(seen *http.Request) http.Handler {
 	})
 }
 
-func TestRequestIDReusesASaneIncomingValue(t *testing.T) {
+func TestRequestIDReusesAnIncomingUUID(t *testing.T) {
+	const incoming = "5126799a-0938-4706-93ed-b12dbc7e7726"
+
 	var seen http.Request
 	handler := middleware.RequestID(ok(&seen))
 
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
-	request.Header.Set(observability.RequestIDHeader, "trace-from-the-client")
+	request.Header.Set(observability.RequestIDHeader, incoming)
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
-	if got := observability.RequestID(seen.Context()); got != "trace-from-the-client" {
+	if got := observability.RequestID(seen.Context()); got != incoming {
 		t.Errorf("correlation id = %q, want the incoming one reused so a trace spans services", got)
 	}
-	if got := recorder.Header().Get(observability.RequestIDHeader); got != "trace-from-the-client" {
+	if got := recorder.Header().Get(observability.RequestIDHeader); got != incoming {
 		t.Errorf("response header = %q, want the id echoed back", got)
 	}
 }
 
-func TestRequestIDDiscardsUnsafeIncomingValues(t *testing.T) {
+func TestRequestIDIsEmittedInCanonicalForm(t *testing.T) {
+	var seen http.Request
+	handler := middleware.RequestID(ok(&seen))
+
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set(observability.RequestIDHeader, "5126799A-0938-4706-93ED-B12DBC7E7726")
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+
+	if got := observability.RequestID(seen.Context()); got != "5126799a-0938-4706-93ed-b12dbc7e7726" {
+		t.Errorf("correlation id = %q, want the lower case canonical form the bus accepts", got)
+	}
+}
+
+func TestRequestIDDiscardsIncomingValuesThatAreNotUUIDs(t *testing.T) {
 	tests := []struct {
 		name     string
 		incoming string
 	}{
+		{"sane but not a uuid", "trace-from-the-client"},
 		{"newline injection", "abc\ndef"},
 		{"control characters", "abc\x00def"},
 		{"non ascii", "abcédef"},
@@ -62,8 +79,8 @@ func TestRequestIDDiscardsUnsafeIncomingValues(t *testing.T) {
 			if got == test.incoming {
 				t.Fatalf("correlation id = %q, want it replaced: a client must not be able to forge log entries", got)
 			}
-			if got == "" {
-				t.Error("no correlation id was generated as a replacement")
+			if _, err := uuid.Parse(got); err != nil {
+				t.Errorf("correlation id = %q, want a generated UUID as the replacement", got)
 			}
 		})
 	}

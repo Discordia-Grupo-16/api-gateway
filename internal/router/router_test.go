@@ -3,6 +3,7 @@ package router_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/router"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 )
 
@@ -46,13 +48,30 @@ func (p *recordingPublisher) collected() []bus.Envelope {
 	return append([]bus.Envelope(nil), p.events...)
 }
 
+// fakeChecker is a controllable RevocationChecker for tests.
+type fakeChecker struct {
+	// revoked is the set of JTIs that should be considered revoked.
+	revoked map[string]bool
+	// err, when non-nil, is returned on every IsRevoked call to simulate a
+	// Redis outage.
+	err error
+}
+
+func (f *fakeChecker) IsRevoked(_ context.Context, jti string) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.revoked[jti], nil
+}
+
 // upstreamCall is what a fake upstream service saw.
 type upstreamCall struct {
-	path      string
-	query     string
-	userID    string
-	roles     string
-	requestID string
+	path          string
+	query         string
+	userID        string
+	roles         string
+	requestID     string
+	correlationID string
 }
 
 // newUpstream starts a fake service that records the last call it received.
@@ -65,11 +84,12 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		last = upstreamCall{
-			path:      r.URL.Path,
-			query:     r.URL.RawQuery,
-			userID:    r.Header.Get(auth.HeaderUserID),
-			roles:     r.Header.Get(auth.HeaderUserRoles),
-			requestID: r.Header.Get(observability.RequestIDHeader),
+			path:          r.URL.Path,
+			query:         r.URL.RawQuery,
+			userID:        r.Header.Get(auth.HeaderUserID),
+			roles:         r.Header.Get(auth.HeaderUserRoles),
+			requestID:     r.Header.Get(observability.RequestIDHeader),
+			correlationID: r.Header.Get(observability.CorrelationIDHeader),
 		}
 		mu.Unlock()
 
@@ -104,10 +124,32 @@ func signedToken(t *testing.T, subject string, expiry time.Duration) string {
 	return signed
 }
 
+// signedTokenWithJTI builds a token that also carries a jti claim so the
+// revocation middleware has something to look up.
+func signedTokenWithJTI(t *testing.T, subject, jti string, expiry time.Duration) string {
+	t.Helper()
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub":   subject,
+		"email": "user@discordia.test",
+		"role":  "member",
+		"jti":   jti,
+		"exp":   jwt.NewNumericDate(time.Now().Add(expiry)),
+		"iat":   jwt.NewNumericDate(time.Now()),
+	})
+
+	signed, err := token.SignedString([]byte(testSecret))
+	if err != nil {
+		t.Fatalf("signing the test token: %v", err)
+	}
+	return signed
+}
+
 // testGatewayOptions tweaks the gateway a single test needs.
 type testGatewayOptions struct {
 	rateLimit config.RateLimit
 	routes    []config.Route
+	checker   auth.RevocationChecker
 }
 
 // newGateway assembles a gateway in front of one fake upstream service.
@@ -140,6 +182,7 @@ func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions
 			Routes:   opts.routes,
 		},
 		Verifier:  verifier,
+		Checker:   opts.checker,
 		Publisher: publisher,
 		Logger:    zerolog.Nop(),
 	})
@@ -305,7 +348,7 @@ func TestExpiredTokenIsRejected(t *testing.T) {
 func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
 	route := config.Route{
-		Path:        "/api/v1/channels/{channelId}/ws",
+		Path:        "/api/v1/ws",
 		Methods:     []string{"GET"},
 		Service:     "identity",
 		Auth:        config.AuthRequired,
@@ -314,7 +357,7 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	}
 	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{route}})
 
-	target := "/api/v1/channels/7/ws?" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
+	target := "/api/v1/ws?" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
 
@@ -328,6 +371,57 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 	}
 	if call.userID != "user-42" {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
+	}
+
+	// SCRUM-141: `chat` reads X-Correlation-Id on the handshake (ADR-0008),
+	// and it has to be the same id the gateway logged and echoed to the
+	// client, so the two sides' logs can be tied together.
+	echoed := recorder.Result().Header.Get(observability.RequestIDHeader)
+	if echoed == "" {
+		t.Fatalf("response %s was empty, want a generated id", observability.RequestIDHeader)
+	}
+	if call.correlationID != echoed {
+		t.Errorf("upstream X-Correlation-Id = %q, want the same id echoed to the client (%q)",
+			call.correlationID, echoed)
+	}
+}
+
+// `community` also reads X-Correlation-Id and publishes it as the correlationId
+// of its events; without it the envelope is rejected and chat's authorization
+// projection never sees the event. Every route has to forward it, not just the
+// WebSocket one.
+func TestEveryRouteForwardsTheCorrelationIDAsAUUID(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
+
+	call := lastCall()
+	echoed := recorder.Result().Header.Get(observability.RequestIDHeader)
+	if call.correlationID == "" || call.correlationID != echoed {
+		t.Errorf("upstream X-Correlation-Id = %q, want the id echoed to the client (%q)", call.correlationID, echoed)
+	}
+	if _, err := uuid.Parse(call.correlationID); err != nil {
+		t.Errorf("upstream X-Correlation-Id = %q, want a UUID: the bus rejects any other", call.correlationID)
+	}
+}
+
+func TestClientSuppliedCorrelationIDIsDiscarded(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	request.Header.Set(observability.CorrelationIDHeader, "forged-by-the-client")
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+
+	call := lastCall()
+	if call.correlationID == "forged-by-the-client" {
+		t.Fatal("a client managed to choose the correlation id the services see")
+	}
+	if echoed := recorder.Result().Header.Get(observability.RequestIDHeader); call.correlationID != echoed {
+		t.Errorf("upstream X-Correlation-Id = %q, want the gateway's own id (%q)", call.correlationID, echoed)
 	}
 }
 
@@ -489,4 +583,72 @@ func waitFor(t *testing.T, condition func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for the expected condition")
+}
+
+func TestRevokedTokenIsRejected(t *testing.T) {
+	upstream, _ := newUpstream(t, http.StatusOK)
+	checker := &fakeChecker{revoked: map[string]bool{"revoked-jti": true}}
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+		routes:  []config.Route{protectedRoute()},
+		checker: checker,
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+	request.Header.Set("Authorization", "Bearer "+signedTokenWithJTI(t, "user-42", "revoked-jti", time.Hour))
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+
+	assertProblem(t, recorder.Result(), http.StatusUnauthorized)
+
+	if got := recorder.Header().Get("WWW-Authenticate"); !strings.Contains(got, "Bearer") {
+		t.Errorf("WWW-Authenticate = %q, want a Bearer challenge", got)
+	}
+}
+
+func TestRevocationCheckFailsOpen(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	checker := &fakeChecker{err: errors.New("redis: connection refused")}
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+		routes:  []config.Route{protectedRoute()},
+		checker: checker,
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+	request.Header.Set("Authorization", "Bearer "+signedTokenWithJTI(t, "user-42", "some-jti", time.Hour))
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: a Redis outage must not deny service (fail open, ADR-0010)", recorder.Code)
+	}
+	if call := lastCall(); call.userID != "user-42" {
+		t.Errorf("upstream X-User-Id = %q, want %q: the verified identity must still be forwarded", call.userID, "user-42")
+	}
+}
+
+func TestTokenWithoutJTISkipsRevocationCheck(t *testing.T) {
+	upstream, lastCall := newUpstream(t, http.StatusOK)
+	// A checker that rejects everything: if the middleware calls it, the test
+	// will fail with a 401.
+	checker := &fakeChecker{err: errors.New("should not be called")}
+	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+		routes:  []config.Route{protectedRoute()},
+		checker: checker,
+	})
+
+	// signedToken (no JTI variant) produces a token without a jti claim.
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+	request.Header.Set("Authorization", "Bearer "+signedToken(t, "user-42", time.Hour))
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: a token without jti must not trigger the revocation check", recorder.Code)
+	}
+	if call := lastCall(); call.userID != "user-42" {
+		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
+	}
 }

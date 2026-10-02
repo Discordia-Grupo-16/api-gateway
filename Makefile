@@ -56,10 +56,13 @@ cover-html: cover ## Open the coverage report in a browser
 fmt: ## Format the code
 	go fmt $(PKG)
 
-.PHONY: lint
-lint: ## Check formatting and run go vet
+.PHONY: fmt-check
+fmt-check: ## Fail if any file is not gofmt'd
 	@unformatted=$$(gofmt -l . | grep -v '^$$' || true); \
 		if [ -n "$$unformatted" ]; then echo "not gofmt'd:"; echo "$$unformatted"; exit 1; fi
+
+.PHONY: lint
+lint: fmt-check ## Check formatting and run go vet
 	go vet $(PKG)
 
 .PHONY: tidy
