@@ -3,12 +3,10 @@
 package router
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/auth"
-	"github.com/Discordia-Grupo-16/api-gateway/internal/bus"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/health"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/middleware"
@@ -31,13 +29,12 @@ var monitoringPaths = []string{pathLive, pathReady}
 
 // Dependencies are the collaborators the gateway is built from. Passing them in
 // rather than constructing them here is what makes the router testable with
-// fake upstreams and an in-memory bus.
+// fake upstreams.
 type Dependencies struct {
 	Config    config.Config
 	Routes    config.RouteTable
 	Verifier  auth.Verifier
 	Checker   auth.RevocationChecker
-	Publisher bus.Publisher
 	Logger    zerolog.Logger
 }
 
@@ -76,9 +73,6 @@ func New(deps Dependencies) (*Gateway, error) {
 	if deps.Verifier == nil {
 		return nil, fmt.Errorf("router: a JWT verifier is required")
 	}
-	if deps.Publisher == nil {
-		deps.Publisher = bus.NoopPublisher{}
-	}
 
 	gateway := &Gateway{breakers: make(map[string]*resilience.Breaker, len(deps.Routes.Services))}
 	for service := range deps.Routes.Services {
@@ -112,7 +106,7 @@ func New(deps Dependencies) (*Gateway, error) {
 	}
 
 	root.Get(pathLive, health.Live)
-	root.Get(pathReady, health.Ready(readinessChecks(deps.Publisher), gateway.upstreams))
+	root.Get(pathReady, health.Ready(nil, gateway.upstreams))
 
 	if err := gateway.mount(root, deps); err != nil {
 		return nil, err
@@ -143,7 +137,6 @@ func (g *Gateway) mount(api chi.Router, deps Dependencies) error {
 	options := proxy.Options{
 		Timeout:     deps.Config.UpstreamTimeout,
 		MaxAttempts: 3,
-		Publisher:   deps.Publisher,
 	}
 
 	for _, route := range deps.Routes.Routes {
@@ -198,14 +191,4 @@ func (g *Gateway) routeMiddleware(route config.Route, deps Dependencies) []func(
 	}
 
 	return chain
-}
-
-// readinessChecks lists the dependencies the gateway itself cannot work without.
-func readinessChecks(publisher bus.Publisher) []health.Dependency {
-	return []health.Dependency{{
-		Name: "bus",
-		Probe: func(ctx context.Context) error {
-			return publisher.Ping(ctx)
-		},
-	}}
 }

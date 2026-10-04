@@ -1,6 +1,6 @@
 # ADR-0001: An API Gateway as the platform's single entry point
 
-- **Status:** accepted
+- **Status:** accepted; the publication of audit events to the bus was superseded by ADR-0009 of the `docs` repo (the gateway no longer publishes)
 - **Date:** 2026-09-10
 - **Deciders:** Grupo 16 — Discordia (owner of INF-10)
 - **Related stories:** INF-10 (gateway skeleton), INF-01 (OpenAPI contracts), INF-06 (Pub/Sub client)
