@@ -36,11 +36,11 @@ type Options struct {
 
 // Handler forwards every request matching one route to its upstream service.
 type Handler struct {
-	route     config.Route
-	target    *url.URL
-	reverse   *httputil.ReverseProxy
-	breaker   *resilience.Breaker
-	timeout   time.Duration
+	route   config.Route
+	target  *url.URL
+	reverse *httputil.ReverseProxy
+	breaker *resilience.Breaker
+	timeout time.Duration
 }
 
 // New builds the handler for a single route.
@@ -50,10 +50,10 @@ func New(route config.Route, target *url.URL, opts Options) *Handler {
 	}
 
 	handler := &Handler{
-		route:     route,
-		target:    target,
-		breaker:   opts.Breaker,
-		timeout:   opts.Timeout,
+		route:   route,
+		target:  target,
+		breaker: opts.Breaker,
+		timeout: opts.Timeout,
 	}
 
 	handler.reverse = &httputil.ReverseProxy{

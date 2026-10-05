@@ -130,7 +130,7 @@ type testGatewayOptions struct {
 }
 
 // newGateway assembles a gateway in front of one fake upstream service.
-func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions) (*router.Gateway) {
+func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions) *router.Gateway {
 	t.Helper()
 
 	target, err := url.Parse(upstream.URL)
@@ -157,9 +157,9 @@ func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions
 			Services: map[string]*config.Service{"identity": {URL: upstream.URL, Target: target}},
 			Routes:   opts.routes,
 		},
-		Verifier:  verifier,
-		Checker:   opts.checker,
-		Logger:    zerolog.Nop(),
+		Verifier: verifier,
+		Checker:  opts.checker,
+		Logger:   zerolog.Nop(),
 	})
 	if err != nil {
 		t.Fatalf("building the gateway: %v", err)

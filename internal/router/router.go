@@ -31,11 +31,11 @@ var monitoringPaths = []string{pathLive, pathReady}
 // rather than constructing them here is what makes the router testable with
 // fake upstreams.
 type Dependencies struct {
-	Config    config.Config
-	Routes    config.RouteTable
-	Verifier  auth.Verifier
-	Checker   auth.RevocationChecker
-	Logger    zerolog.Logger
+	Config   config.Config
+	Routes   config.RouteTable
+	Verifier auth.Verifier
+	Checker  auth.RevocationChecker
+	Logger   zerolog.Logger
 }
 
 // Gateway is the assembled HTTP handler plus the resources it owns.

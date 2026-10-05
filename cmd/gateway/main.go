@@ -117,11 +117,11 @@ func run() error {
 	defer checker.Close()
 
 	gateway, err := router.New(router.Dependencies{
-		Config:    cfg,
-		Routes:    routes,
-		Verifier:  verifier,
-		Checker:   checker,
-		Logger:    logger,
+		Config:   cfg,
+		Routes:   routes,
+		Verifier: verifier,
+		Checker:  checker,
+		Logger:   logger,
 	})
 	if err != nil {
 		return err
