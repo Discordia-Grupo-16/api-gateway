@@ -91,6 +91,23 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Public profile (SCRUM-26) -------------------------------------------
+  # Public data of other users. `/users` already exists above for registration,
+  # which is public and tightly limited; the batch lookup is a separate entry so
+  # that it requires a token and does not inherit that allowance. `me` is a
+  # literal segment, so it keeps winning over {userId}.
+  - path: /api/v1/users
+    methods: [GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/{userId}
+    methods: [GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Servers: create, leave (stories 6 and 9) ----------------------------
   - path: /api/v1/servers/
     methods: [GET, POST]
