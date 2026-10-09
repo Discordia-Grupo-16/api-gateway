@@ -38,3 +38,11 @@ jobs:
         run: |
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+
+      - name: Actualizar el servicio en ECS (Fuerza el reinicio)
+        run: |
+          aws ecs update-service \
+            --cluster discordia-cluster \
+            --service discordia-gateway-svc \
+            --force-new-deployment \
+            --region us-east-1
