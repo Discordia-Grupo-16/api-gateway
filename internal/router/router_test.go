@@ -69,7 +69,8 @@ type upstreamCall struct {
 	path          string
 	query         string
 	userID        string
-	roles         string
+	role          string
+	legacyRoles   string
 	requestID     string
 	correlationID string
 }
@@ -87,7 +88,8 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 			path:          r.URL.Path,
 			query:         r.URL.RawQuery,
 			userID:        r.Header.Get(auth.HeaderUserID),
-			roles:         r.Header.Get(auth.HeaderUserRoles),
+			role:          r.Header.Get(auth.HeaderUserRole),
+			legacyRoles:   r.Header.Get("X-User-Roles"),
 			requestID:     r.Header.Get(observability.RequestIDHeader),
 			correlationID: r.Header.Get(observability.CorrelationIDHeader),
 		}
@@ -311,8 +313,11 @@ func TestProtectedRouteForwardsVerifiedIdentity(t *testing.T) {
 	if call := lastCall(); call.userID != "user-42" {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
 	}
-	if call := lastCall(); call.roles != "member" {
-		t.Errorf("upstream X-User-Roles = %q, want %q: a singular `role` claim must be forwarded", call.roles, "member")
+	if call := lastCall(); call.role != "member" {
+		t.Errorf("upstream X-User-Role = %q, want %q: the singular `role` claim must be forwarded", call.role, "member")
+	}
+	if call := lastCall(); call.legacyRoles != "" {
+		t.Errorf("upstream X-User-Roles = %q, want it gone: the contract (D4) only defines X-User-Role", call.legacyRoles)
 	}
 }
 
@@ -323,12 +328,16 @@ func TestClientSuppliedIdentityHeadersAreDiscarded(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
 	request.Header.Set("Authorization", "Bearer "+signedToken(t, "user-42", time.Hour))
 	request.Header.Set(auth.HeaderUserID, "administrator")
+	request.Header.Set(auth.HeaderUserRole, "staff")
 
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, request)
 
 	if call := lastCall(); call.userID != "user-42" {
 		t.Fatalf("upstream X-User-Id = %q: a client managed to impersonate another user", call.userID)
+	}
+	if call := lastCall(); call.role != "member" {
+		t.Fatalf("upstream X-User-Role = %q, want the token's %q: a client managed to pose as staff", call.role, "member")
 	}
 }
 
