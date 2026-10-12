@@ -127,6 +127,12 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  - path: /api/v1/servers/{serverId}/members/
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Invitations: generate and accept (stories 7 and 8) ------------------
   - path: /api/v1/servers/{serverId}/invitations/
     methods: [GET, POST]
@@ -162,9 +168,21 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
-  # --- Roles (stories 14) --------------------------------------------------
+  # --- Roles (stories 14, SCRUM-61 and SCRUM-62) ---------------------------
   - path: /api/v1/servers/{serverId}/roles/
     methods: [GET, POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/roles/{roleId}
+    methods: [PATCH]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/roles/{roleId}/members/{userId}
+    methods: [PUT, DELETE]
     service: community
     auth: required
     strip_prefix: /api/v1
