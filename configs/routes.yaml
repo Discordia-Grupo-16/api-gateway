@@ -168,3 +168,12 @@ routes:
     auth: required
     strip_prefix: /api/v1
     websocket: true
+
+  # --- Backoffice: user administration (SCRUM-85) -------------------------
+  # Staff only. The gateway only requires a valid token; identity checks the
+  # role from X-User-Role and answers 403 itself (contract D4).
+  - path: /api/v1/admin/users
+    methods: [GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
