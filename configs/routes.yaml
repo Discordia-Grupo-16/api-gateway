@@ -176,6 +176,18 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Voice channel (SCRUM-51) --------------------------------------------
+  # chat authorises the caller against its projection and signs a short-lived
+  # LiveKit token; the audio never goes through the gateway (ADR-0005).
+  - path: /api/v1/channels/{channelId}/voice-tokens
+    methods: [POST]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 30
+      window: 1m
+
   # One socket per user, not per channel: chat multiplexes every channel of
   # the user's servers over it and each frame carries its channelId
   # (chat's openapi.yaml, GET /api/v1/ws).
