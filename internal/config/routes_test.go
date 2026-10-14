@@ -186,6 +186,7 @@ func TestShippedRouteTableCoversTheRoleAndMemberEndpoints(t *testing.T) {
 		"/api/v1/servers/{serverId}/roles/":                          {"GET", "POST"},
 		"/api/v1/servers/{serverId}/roles/{roleId}":                  {"PATCH"},
 		"/api/v1/servers/{serverId}/roles/{roleId}/members/{userId}": {"PUT", "DELETE"},
+		"/api/v1/servers/{serverId}/roles/{roleId}/default":          {"PUT"},
 	}
 	for path, methods := range wanted {
 		declared, ok := methodsByPath[path]

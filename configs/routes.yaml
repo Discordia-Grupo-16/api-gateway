@@ -187,6 +187,12 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  - path: /api/v1/servers/{serverId}/roles/{roleId}/default
+    methods: [PUT]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Messaging (story 15) ------------------------------------------------
   - path: /api/v1/channels/{channelId}/messages
     methods: [GET]
