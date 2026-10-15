@@ -22,7 +22,9 @@ import (
 const (
 	HeaderUserID    = "X-User-Id"
 	HeaderUserEmail = "X-User-Email"
-	HeaderUserRoles = "X-User-Roles"
+	// HeaderUserRole carries the `role` claim, a single value (`user` or
+	// `staff`), as the identity contract (D4) defines it.
+	HeaderUserRole = "X-User-Role"
 )
 
 // Claims is the verified identity extracted from an access token.
@@ -39,6 +41,9 @@ type Claims struct {
 	Subject string
 	// Email is taken from the `email` claim when present.
 	Email string
+	// Role is the singular `role` claim issued by identity; forwarded as
+	// X-User-Role.
+	Role string
 	// Roles holds every role the token grants. A token may carry a single
 	// `role` or a `roles` array; both end up here.
 	Roles []string
@@ -70,6 +75,7 @@ func (t tokenClaims) toClaims() *Claims {
 		ID:      t.RegisteredClaims.ID,
 		Subject: t.Subject,
 		Email:   t.Email,
+		Role:    t.Role,
 		Roles:   slices.Clone(t.Roles),
 	}
 	if t.Role != "" && !claims.HasRole(t.Role) {
