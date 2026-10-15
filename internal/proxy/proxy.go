@@ -149,8 +149,8 @@ func (h *Handler) rewrite(request *httputil.ProxyRequest) {
 		if claims.Email != "" {
 			outbound.Header.Set(auth.HeaderUserEmail, claims.Email)
 		}
-		if len(claims.Roles) > 0 {
-			outbound.Header.Set(auth.HeaderUserRoles, strings.Join(claims.Roles, ","))
+		if claims.Role != "" {
+			outbound.Header.Set(auth.HeaderUserRole, claims.Role)
 		}
 	}
 
