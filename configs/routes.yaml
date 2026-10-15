@@ -96,6 +96,9 @@ routes:
     service: identity
     auth: required
     strip_prefix: /api/v1
+    rate_limit:
+      requests: 5
+      window: 1m
 
   # --- Servers: create, leave (stories 6 and 9) ----------------------------
   - path: /api/v1/servers/
