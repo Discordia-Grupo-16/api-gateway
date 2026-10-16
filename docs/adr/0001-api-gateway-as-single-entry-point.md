@@ -63,7 +63,7 @@ environment is not.
 ### The gateway is the only component that asserts identity
 
 It verifies the JWT and forwards the result as `X-User-Id`, `X-User-Email` and
-`X-User-Roles`. Those headers are **stripped from every inbound request**,
+`X-User-Role`. Those headers are **stripped from every inbound request**,
 public routes included, so a client cannot forge them.
 
 Verification pins the accepted algorithm, which is what makes `alg: none` and
