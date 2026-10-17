@@ -162,7 +162,8 @@ func TestShippedRouteTableIsValid(t *testing.T) {
 func TestShippedRouteTableCoversTheRoleAndMemberEndpoints(t *testing.T) {
 	// A route that exists in community but not here answers 404 at the gateway,
 	// and nothing else in the suite notices: the upstream is never reached, so
-	// no proxy test fails. These are the endpoints the permission screens use.
+	// no proxy test fails. These are the endpoints the permission and member
+	// screens use.
 	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
 		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
 	}
@@ -187,11 +188,12 @@ func TestShippedRouteTableCoversTheRoleAndMemberEndpoints(t *testing.T) {
 		"/api/v1/servers/{serverId}/roles/{roleId}":                  {"PATCH"},
 		"/api/v1/servers/{serverId}/roles/{roleId}/members/{userId}": {"PUT", "DELETE"},
 		"/api/v1/servers/{serverId}/roles/{roleId}/default":          {"PUT"},
+		"/api/v1/servers/{serverId}/bans/{userId}":                   {"PUT"},
 	}
 	for path, methods := range wanted {
 		declared, ok := methodsByPath[path]
 		if !ok {
-			t.Errorf("%s is not declared: the clients of the permission screens would get 404", path)
+			t.Errorf("%s is not declared: every client calling it would get a 404 here", path)
 			continue
 		}
 		for _, method := range methods {
