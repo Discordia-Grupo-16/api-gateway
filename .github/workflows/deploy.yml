@@ -4,9 +4,6 @@ on:
   push:
     tags:
       - 'v*'
-    # TEMPORAL: para probar antes de taguear. Borrar este bloque cuando funcione.
-    branches:
-      - 'INF-*-deploy'
 
 permissions:
   id-token: write
