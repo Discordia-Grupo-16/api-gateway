@@ -133,6 +133,15 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Moderation: kick a member (story 68) -------------------------------
+  # Not the same route as /members/me: chi prefers the static segment, so
+  # leaving keeps going to its own route.
+  - path: /api/v1/servers/{serverId}/members/{userId}
+    methods: [DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Moderation: ban a member (story 69) --------------------------------
   # PUT and not DELETE because it asserts a state rather than removing one:
   # banning someone already banned is the same request twice.
