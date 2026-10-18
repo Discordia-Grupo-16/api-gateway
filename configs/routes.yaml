@@ -145,8 +145,16 @@ routes:
   # --- Moderation: ban a member (story 69) --------------------------------
   # PUT and not DELETE because it asserts a state rather than removing one:
   # banning someone already banned is the same request twice.
+  # DELETE is the revocation (story 70), idempotent just like the PUT.
   - path: /api/v1/servers/{serverId}/bans/{userId}
-    methods: [PUT]
+    methods: [PUT, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Moderation: list and revoke bans (story 70) ------------------------
+  - path: /api/v1/servers/{serverId}/bans/
+    methods: [GET]
     service: community
     auth: required
     strip_prefix: /api/v1
