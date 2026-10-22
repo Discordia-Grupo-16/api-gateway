@@ -133,6 +133,15 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Moderation: ban a member (story 69) --------------------------------
+  # PUT and not DELETE because it asserts a state rather than removing one:
+  # banning someone already banned is the same request twice.
+  - path: /api/v1/servers/{serverId}/bans/{userId}
+    methods: [PUT]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Invitations: generate and accept (stories 7 and 8) ------------------
   - path: /api/v1/servers/{serverId}/invitations/
     methods: [GET, POST]
