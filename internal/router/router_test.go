@@ -43,10 +43,12 @@ func (f *fakeChecker) IsRevoked(_ context.Context, jti string) (bool, error) {
 
 // upstreamCall is what a fake upstream service saw.
 type upstreamCall struct {
+	method        string
 	path          string
 	query         string
 	userID        string
-	roles         string
+	role          string
+	legacyRoles   string
 	requestID     string
 	correlationID string
 }
@@ -61,10 +63,12 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		last = upstreamCall{
+			method:        r.Method,
 			path:          r.URL.Path,
 			query:         r.URL.RawQuery,
 			userID:        r.Header.Get(auth.HeaderUserID),
-			roles:         r.Header.Get(auth.HeaderUserRoles),
+			role:          r.Header.Get(auth.HeaderUserRole),
+			legacyRoles:   r.Header.Get("X-User-Roles"),
 			requestID:     r.Header.Get(observability.RequestIDHeader),
 			correlationID: r.Header.Get(observability.CorrelationIDHeader),
 		}
@@ -95,6 +99,27 @@ func signedToken(t *testing.T, subject string, expiry time.Duration) string {
 	})
 
 	signed, err := token.SignedString([]byte(testSecret))
+	if err != nil {
+		t.Fatalf("signing the test token: %v", err)
+	}
+	return signed
+}
+
+// signedTokenWithClaims builds a token carrying exactly the given claims plus a
+// subject and an expiry, so a test controls whether `role` is present at all.
+func signedTokenWithClaims(t *testing.T, subject string, claims jwt.MapClaims) string {
+	t.Helper()
+
+	full := jwt.MapClaims{
+		"sub": subject,
+		"exp": jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		"iat": jwt.NewNumericDate(time.Now()),
+	}
+	for name, value := range claims {
+		full[name] = value
+	}
+
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, full).SignedString([]byte(testSecret))
 	if err != nil {
 		t.Fatalf("signing the test token: %v", err)
 	}
@@ -271,8 +296,11 @@ func TestProtectedRouteForwardsVerifiedIdentity(t *testing.T) {
 	if call := lastCall(); call.userID != "user-42" {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
 	}
-	if call := lastCall(); call.roles != "member" {
-		t.Errorf("upstream X-User-Roles = %q, want %q: a singular `role` claim must be forwarded", call.roles, "member")
+	if call := lastCall(); call.role != "member" {
+		t.Errorf("upstream X-User-Role = %q, want %q: the singular `role` claim must be forwarded", call.role, "member")
+	}
+	if call := lastCall(); call.legacyRoles != "" {
+		t.Errorf("upstream X-User-Roles = %q, want it gone: the contract (D4) only defines X-User-Role", call.legacyRoles)
 	}
 }
 
@@ -283,12 +311,55 @@ func TestClientSuppliedIdentityHeadersAreDiscarded(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
 	request.Header.Set("Authorization", "Bearer "+signedToken(t, "user-42", time.Hour))
 	request.Header.Set(auth.HeaderUserID, "administrator")
+	request.Header.Set(auth.HeaderUserRole, "staff")
 
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, request)
 
 	if call := lastCall(); call.userID != "user-42" {
 		t.Fatalf("upstream X-User-Id = %q: a client managed to impersonate another user", call.userID)
+	}
+	if call := lastCall(); call.role != "member" {
+		t.Fatalf("upstream X-User-Role = %q, want the token's %q: a client managed to pose as staff", call.role, "member")
+	}
+}
+
+// Identity decides authorization from X-User-Role (contract D4). A token with
+// no singular `role` must therefore reach it with the header absent, never with
+// an empty or client-chosen value.
+func TestRoleHeaderIsOmittedWhenTheTokenHasNoRoleClaim(t *testing.T) {
+	tests := []struct {
+		name   string
+		claims jwt.MapClaims
+	}{
+		{name: "no role claims at all", claims: jwt.MapClaims{}},
+		{name: "only the roles array", claims: jwt.MapClaims{"roles": []string{"staff"}}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream, lastCall := newUpstream(t, http.StatusOK)
+			gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
+
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+			request.Header.Set("Authorization", "Bearer "+signedTokenWithClaims(t, "user-42", tt.claims))
+			// A forged value must not fill the gap the token leaves.
+			request.Header.Set(auth.HeaderUserRole, "staff")
+
+			recorder := httptest.NewRecorder()
+			gateway.ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", recorder.Code)
+			}
+			call := lastCall()
+			if call.userID != "user-42" {
+				t.Fatalf("upstream X-User-Id = %q, want %q: the request did not go through the authenticated path", call.userID, "user-42")
+			}
+			if call.role != "" {
+				t.Errorf("upstream X-User-Role = %q, want it absent: no singular `role` claim was issued", call.role)
+			}
+		})
 	}
 }
 
@@ -594,4 +665,66 @@ func TestTokenWithoutJTISkipsRevocationCheck(t *testing.T) {
 	if call := lastCall(); call.userID != "user-42" {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
 	}
+}
+
+func TestVoiceTokenRoute(t *testing.T) {
+	const channelID = "9f1c0b6e-2a4d-4c1e-9b7a-1d2e3f4a5b6c"
+	target := "/api/v1/channels/" + channelID + "/voice-tokens"
+
+	tests := []struct {
+		name           string
+		authorized     bool
+		expectedStatus int
+	}{
+		{name: "with a token it reaches chat", authorized: true, expectedStatus: http.StatusOK},
+		{name: "without a token it answers 401", expectedStatus: http.StatusUnauthorized},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			shipped := newShippedGateway(t)
+			gateway, chat := shipped.gateway, shipped.chat
+			request := httptest.NewRequest(http.MethodPost, target, nil)
+			if tt.authorized {
+				request = authorized(t, http.MethodPost, target)
+			}
+
+			recorder := httptest.NewRecorder()
+			gateway.ServeHTTP(recorder, request)
+
+			if recorder.Code != tt.expectedStatus {
+				t.Fatalf("status = %d, want %d", recorder.Code, tt.expectedStatus)
+			}
+			call := chat()
+			if !tt.authorized {
+				if call.path != "" {
+					t.Errorf("chat received %q: an unauthenticated request must not reach it", call.path)
+				}
+				return
+			}
+			if want := "/channels/" + channelID + "/voice-tokens"; call.path != want {
+				t.Errorf("chat path = %q, want %q", call.path, want)
+			}
+			if call.userID != "caller-1" {
+				t.Errorf("chat X-User-Id = %q, want %q", call.userID, "caller-1")
+			}
+		})
+	}
+}
+
+func TestVoiceTokenRouteIsRateLimited(t *testing.T) {
+	const target = "/api/v1/channels/9f1c0b6e-2a4d-4c1e-9b7a-1d2e3f4a5b6c/voice-tokens"
+	gateway := newShippedGateway(t).gateway
+
+	for attempt := 1; attempt <= 30; attempt++ {
+		recorder := httptest.NewRecorder()
+		gateway.ServeHTTP(recorder, authorized(t, http.MethodPost, target))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("attempt %d: status = %d, want 200", attempt, recorder.Code)
+		}
+	}
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, authorized(t, http.MethodPost, target))
+
+	assertProblem(t, recorder.Result(), http.StatusTooManyRequests)
 }

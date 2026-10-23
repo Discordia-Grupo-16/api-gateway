@@ -147,7 +147,7 @@ that matter most:
 | `UPSTREAM_*_URL` | — | One address per microservice, referenced by the table |
 | `JWT_ALGORITHM` | `HS256` | `RS256` is planned for CP2 |
 | `JWT_SECRET` | — | **Required.** Shared with `identity` |
-| `CORS_ALLOWED_ORIGINS` | — | Comma separated; a browser origin not listed is refused |
+  | `CORS_ALLOWED_ORIGINS` | — | Comma separated; a browser origin not listed is refused. Every environment must list its deployed web-app and backoffice origins |
 | `RATE_LIMIT_REQUESTS` / `_WINDOW` | `300` / `1m` | The global allowance |
 | `TRUST_PROXY_HEADERS` | `false` | Only enable behind a load balancer that sets `X-Forwarded-For` |
 

@@ -88,6 +88,20 @@ func TestVerifyMergesSingularAndPluralRoleClaims(t *testing.T) {
 	}
 }
 
+func TestVerifyKeepsSingularRoleClaim(t *testing.T) {
+	claims := validClaims()
+	claims["role"] = "staff"
+
+	verified, err := verifier(t, "", "").Verify(context.Background(), sign(t, jwt.SigningMethodHS256, []byte(secret), claims))
+	if err != nil {
+		t.Fatalf("Verify() = %v, want no error", err)
+	}
+
+	if verified.Role != "staff" {
+		t.Errorf("Role = %q, want the singular role claim %q", verified.Role, "staff")
+	}
+}
+
 func TestVerifyRejectsUntrustworthyTokens(t *testing.T) {
 	expired := validClaims()
 	expired["exp"] = jwt.NewNumericDate(time.Now().Add(-time.Hour))
