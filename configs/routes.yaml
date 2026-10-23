@@ -15,7 +15,6 @@
 #   auth          `public` (no token) or `required` (valid JWT)
 #   strip_prefix  removed before forwarding, so upstreams ignore the public prefix
 #   websocket     true for connections upgraded instead of proxied as plain HTTP
-#   publish       event type emitted to the bus after a successful request
 #   rate_limit    per-route allowance, tighter than the global one
 # ---------------------------------------------------------------------------
 
@@ -36,7 +35,6 @@ routes:
     service: identity
     auth: public
     strip_prefix: /api/v1
-    publish: gateway.auth.register.attempted
     rate_limit:
       requests: 5
       window: 1m
@@ -46,7 +44,6 @@ routes:
     service: identity
     auth: public
     strip_prefix: /api/v1
-    publish: gateway.auth.login.attempted
     rate_limit:
       requests: 5
       window: 1m
@@ -56,7 +53,6 @@ routes:
     service: identity
     auth: public
     strip_prefix: /api/v1
-    publish: gateway.auth.login.attempted
     rate_limit:
       requests: 5
       window: 1m
@@ -91,6 +87,31 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  - path: /api/v1/users/me/avatar
+    methods: [PUT]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 5
+      window: 1m
+  # --- Public profile (SCRUM-26) -------------------------------------------
+  # Public data of other users. `/users` already exists above for registration,
+  # which is public and tightly limited; the batch lookup is a separate entry so
+  # that it requires a token and does not inherit that allowance. `me` is a
+  # literal segment, so it keeps winning over {userId}.
+  - path: /api/v1/users
+    methods: [GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/{userId}
+    methods: [GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Servers: create, leave (stories 6 and 9) ----------------------------
   - path: /api/v1/servers/
     methods: [GET, POST]
@@ -106,6 +127,38 @@ routes:
 
   - path: /api/v1/servers/{serverId}/members/me
     methods: [DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/members/
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Moderation: kick a member (story 68) -------------------------------
+  # Not the same route as /members/me: chi prefers the static segment, so
+  # leaving keeps going to its own route.
+  - path: /api/v1/servers/{serverId}/members/{userId}
+    methods: [DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Moderation: ban a member and revoke the ban (stories 69 and 70) -----
+  # Banning is a PUT and not a POST because it asserts a state: banning
+  # someone already banned is the same request twice. The DELETE is the
+  # revocation (story 70), idempotent just like the PUT.
+  - path: /api/v1/servers/{serverId}/bans/{userId}
+    methods: [PUT, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Moderation: list the bans (story 70) -------------------------------
+  - path: /api/v1/servers/{serverId}/bans/
+    methods: [GET]
     service: community
     auth: required
     strip_prefix: /api/v1
@@ -145,9 +198,27 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
-  # --- Roles (stories 14) --------------------------------------------------
+  # --- Roles (stories 14, SCRUM-61 and SCRUM-62) ---------------------------
   - path: /api/v1/servers/{serverId}/roles/
     methods: [GET, POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/roles/{roleId}
+    methods: [PATCH]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/roles/{roleId}/members/{userId}
+    methods: [PUT, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/roles/{roleId}/default
+    methods: [PUT]
     service: community
     auth: required
     strip_prefix: /api/v1
@@ -159,6 +230,18 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Voice channel (SCRUM-51) --------------------------------------------
+  # chat authorises the caller against its projection and signs a short-lived
+  # LiveKit token; the audio never goes through the gateway (ADR-0005).
+  - path: /api/v1/channels/{channelId}/voice-tokens
+    methods: [POST]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 30
+      window: 1m
+
   # One socket per user, not per channel: chat multiplexes every channel of
   # the user's servers over it and each frame carries its channelId
   # (chat's openapi.yaml, GET /api/v1/ws).
@@ -168,3 +251,20 @@ routes:
     auth: required
     strip_prefix: /api/v1
     websocket: true
+
+  # --- Backoffice: user administration (SCRUM-85) -------------------------
+  # Staff only. The gateway only requires a valid token; identity checks the
+  # role from X-User-Role and answers 403 itself (contract D4).
+  - path: /api/v1/admin/users
+    methods: [GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  # Staff only (SCRUM-81 suspend, SCRUM-82 reactivate). identity checks the role
+  # from X-User-Role and answers 403 itself (contract D4).
+  - path: /api/v1/admin/users/{userId}/suspension
+    methods: [POST, DELETE]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1

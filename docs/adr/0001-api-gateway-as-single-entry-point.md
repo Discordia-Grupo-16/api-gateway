@@ -1,6 +1,6 @@
 # ADR-0001: An API Gateway as the platform's single entry point
 
-- **Status:** accepted
+- **Status:** accepted; the publication of audit events to the bus was superseded by ADR-0009 of the `docs` repo (the gateway no longer publishes)
 - **Date:** 2026-09-10
 - **Deciders:** Grupo 16 — Discordia (owner of INF-10)
 - **Related stories:** INF-10 (gateway skeleton), INF-01 (OpenAPI contracts), INF-06 (Pub/Sub client)
@@ -63,7 +63,7 @@ environment is not.
 ### The gateway is the only component that asserts identity
 
 It verifies the JWT and forwards the result as `X-User-Id`, `X-User-Email` and
-`X-User-Roles`. Those headers are **stripped from every inbound request**,
+`X-User-Role`. Those headers are **stripped from every inbound request**,
 public routes included, so a client cannot forge them.
 
 Verification pins the accepted algorithm, which is what makes `alg: none` and

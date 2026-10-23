@@ -50,9 +50,6 @@ type Route struct {
 	StripPrefix string `yaml:"strip_prefix"`
 	// WebSocket marks routes that are upgraded instead of proxied as plain HTTP.
 	WebSocket bool `yaml:"websocket"`
-	// Publish is the event type emitted to the bus after a successful request.
-	// Empty means the route publishes nothing.
-	Publish string `yaml:"publish"`
 	// RateLimit tightens the global allowance for this route. Nil means the
 	// route is only subject to the global limit.
 	RateLimit *RateLimitRule `yaml:"rate_limit"`

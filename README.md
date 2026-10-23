@@ -60,7 +60,6 @@ flowchart LR
     px -->|"HTTP · X-User-Id"| identity["identity<br/><i>FastAPI · PostgreSQL</i>"]
     px -->|"HTTP · X-User-Id"| community["community<br/><i>FastAPI · PostgreSQL</i>"]
     px -->|"HTTP + WebSocket"| chat["chat-and-real-time<br/><i>Go · MongoDB</i>"]
-    px -.->|"audit events<br/>async, never blocking"| bus[("Pub/Sub<br/><i>RabbitMQ</i>")]
 ```
 
 A request from a client is authenticated once, at the edge. Downstream services
@@ -88,7 +87,7 @@ cd api-gateway
 make up          # or: docker compose up -d --build
 ```
 
-That starts the gateway, a RabbitMQ instance and an **echo upstream** standing in
+That starts the gateway, a RabbitMQ instance (the gateway does not use it: it is there for the shared compose, whose services do) and an **echo upstream** standing in
 for the real microservices, so the gateway can be exercised end to end before any
 of them exists.
 
@@ -148,10 +147,9 @@ that matter most:
 | `UPSTREAM_*_URL` | — | One address per microservice, referenced by the table |
 | `JWT_ALGORITHM` | `HS256` | `RS256` is planned for CP2 |
 | `JWT_SECRET` | — | **Required.** Shared with `identity` |
-| `CORS_ALLOWED_ORIGINS` | — | Comma separated; a browser origin not listed is refused |
+  | `CORS_ALLOWED_ORIGINS` | — | Comma separated; a browser origin not listed is refused. Every environment must list its deployed web-app and backoffice origins |
 | `RATE_LIMIT_REQUESTS` / `_WINDOW` | `300` / `1m` | The global allowance |
 | `TRUST_PROXY_HEADERS` | `false` | Only enable behind a load balancer that sets `X-Forwarded-For` |
-| `BUS_DRIVER` | `log` | `noop`, `log`, or `rabbitmq` once INF-06 lands |
 
 The gateway **validates its configuration at startup and reports every problem
 at once**, so a bad deployment fails immediately with a complete diagnosis
@@ -170,7 +168,6 @@ Adding an endpoint is a change to `configs/routes.yaml` — no Go code:
   rate_limit:               # optional, tighter than the global allowance
     requests: 30
     window: 1m
-  publish: some.event.type  # optional, emitted to the bus after a success
   websocket: false          # true for connections that get upgraded
 ```
 
@@ -194,7 +191,6 @@ because `community` is down would take login down too.
 ```json
 {
   "status": "ready",
-  "checks": { "bus": "ok" },
   "upstreams": { "identity": "closed", "community": "open", "chat": "closed" }
 }
 ```
@@ -258,7 +254,6 @@ cmd/gateway/          entrypoint: wiring and graceful shutdown
 configs/routes.yaml   the route table
 internal/
   auth/               JWT verification behind a Verifier interface
-  bus/                Publisher interface and the local drivers
   config/             environment configuration and the route table loader
   health/             /livez and /readyz
   middleware/         correlation, access log, recovery, auth, CORS, rate limit
@@ -285,7 +280,6 @@ Tracked so nothing here is mistaken for finished:
 | What | Blocked on | Notes |
 | --- | --- | --- |
 | Real API paths | **INF-01** (OpenAPI contracts) | `configs/routes.yaml` is provisional; it covers the CP1 critical path |
-| RabbitMQ publisher | **INF-06** (shared Pub/Sub client) | The `Publisher` interface is in place; `BUS_DRIVER=rabbitmq` refuses to start until then |
 | JWT claim names | Owner of `identity` | Both `role` and `roles` are accepted in the meantime |
 | Distributed rate limiting | **INF-16** (cloud deployment) | The in-memory limiter only constrains one instance — see the ADR |
 | RS256 / JWKS | CP2 | The verifier is pluggable; the RS256 path refuses to start rather than pass tokens through |

@@ -1,7 +1,7 @@
 // Command gateway is the single entry point to the Discordia platform.
 //
 // It routes every client request to the owning microservice, verifies session
-// tokens, enforces rate limits and publishes audit events to the bus.
+// tokens, enforces rate limits and proxies requests to the services.
 package main
 
 import (
@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/auth"
-	"github.com/Discordia-Grupo-16/api-gateway/internal/bus"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/observability"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/router"
@@ -117,19 +116,12 @@ func run() error {
 	checker := auth.NewRedisChecker(cfg.Redis)
 	defer checker.Close()
 
-	publisher, err := bus.New(cfg.Bus, logger)
-	if err != nil {
-		return fmt.Errorf("building the event publisher: %w", err)
-	}
-	defer publisher.Close()
-
 	gateway, err := router.New(router.Dependencies{
-		Config:    cfg,
-		Routes:    routes,
-		Verifier:  verifier,
-		Checker:   checker,
-		Publisher: publisher,
-		Logger:    logger,
+		Config:   cfg,
+		Routes:   routes,
+		Verifier: verifier,
+		Checker:  checker,
+		Logger:   logger,
 	})
 	if err != nil {
 		return err
@@ -151,7 +143,6 @@ func run() error {
 		Str("addr", server.Addr).
 		Str("environment", cfg.Environment).
 		Int("routes", len(routes.Routes)).
-		Str("bus_driver", cfg.Bus.Driver).
 		Str("redis", cfg.Redis.Addr()).
 		Bool("rate_limit", cfg.RateLimit.Enabled).
 		Msg("api gateway starting")

@@ -1,8 +1,7 @@
 // Package proxy forwards a matched request to its upstream service.
 //
 // It is where the gateway's routing responsibility lives: rewriting the path,
-// asserting the caller's identity, applying resilience patterns and reporting
-// the call on the bus.
+// asserting the caller's identity and applying resilience patterns.
 package proxy
 
 import (
@@ -16,18 +15,11 @@ import (
 	"time"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/auth"
-	"github.com/Discordia-Grupo-16/api-gateway/internal/bus"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/observability"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/resilience"
 )
-
-// eventVersion is the schema version of the events this package publishes.
-const eventVersion = 1
-
-// publishTimeout bounds the asynchronous publish of a route event.
-const publishTimeout = 5 * time.Second
 
 // Options configures a Handler.
 type Options struct {
@@ -36,8 +28,6 @@ type Options struct {
 	Timeout time.Duration
 	// MaxAttempts is the number of attempts for safe methods, retries included.
 	MaxAttempts int
-	// Publisher receives the events declared by the route.
-	Publisher bus.Publisher
 	// Breaker guards the upstream service. It is shared by every route
 	// pointing at the same service: a service is up or down as a whole, not
 	// one endpoint at a time.
@@ -46,29 +36,24 @@ type Options struct {
 
 // Handler forwards every request matching one route to its upstream service.
 type Handler struct {
-	route     config.Route
-	target    *url.URL
-	reverse   *httputil.ReverseProxy
-	breaker   *resilience.Breaker
-	publisher bus.Publisher
-	timeout   time.Duration
+	route   config.Route
+	target  *url.URL
+	reverse *httputil.ReverseProxy
+	breaker *resilience.Breaker
+	timeout time.Duration
 }
 
 // New builds the handler for a single route.
 func New(route config.Route, target *url.URL, opts Options) *Handler {
-	if opts.Publisher == nil {
-		opts.Publisher = bus.NoopPublisher{}
-	}
 	if opts.Breaker == nil {
 		opts.Breaker = resilience.NewBreaker(resilience.Options{})
 	}
 
 	handler := &Handler{
-		route:     route,
-		target:    target,
-		breaker:   opts.Breaker,
-		publisher: opts.Publisher,
-		timeout:   opts.Timeout,
+		route:   route,
+		target:  target,
+		breaker: opts.Breaker,
+		timeout: opts.Timeout,
 	}
 
 	handler.reverse = &httputil.ReverseProxy{
@@ -149,8 +134,8 @@ func (h *Handler) rewrite(request *httputil.ProxyRequest) {
 		if claims.Email != "" {
 			outbound.Header.Set(auth.HeaderUserEmail, claims.Email)
 		}
-		if len(claims.Roles) > 0 {
-			outbound.Header.Set(auth.HeaderUserRoles, strings.Join(claims.Roles, ","))
+		if claims.Role != "" {
+			outbound.Header.Set(auth.HeaderUserRole, claims.Role)
 		}
 	}
 
@@ -164,7 +149,7 @@ func (h *Handler) rewrite(request *httputil.ProxyRequest) {
 	}
 }
 
-// recordResponse feeds the breaker and publishes the route's event.
+// recordResponse feeds the breaker with the outcome of the upstream call.
 func (h *Handler) recordResponse(response *http.Response) error {
 	// A 5xx is the upstream failing to serve; anything else means it is alive,
 	// even when it rejects the request.
@@ -174,39 +159,7 @@ func (h *Handler) recordResponse(response *http.Response) error {
 		h.breaker.Success()
 	}
 
-	if h.route.Publish != "" && response.Request != nil {
-		h.publish(response.Request.Context(), response.Request.Method, response.StatusCode)
-	}
 	return nil
-}
-
-// publish emits the route's event without blocking or failing the request.
-//
-// An event is an audit trail, not part of the user's operation: losing one
-// must never stop somebody from logging in.
-func (h *Handler) publish(ctx context.Context, method string, status int) {
-	event := bus.NewEnvelope(h.route.Publish, eventVersion, map[string]any{
-		"method":  method,
-		"path":    h.route.Path,
-		"service": h.route.Service,
-		"status":  status,
-	})
-	event.CorrelationID = observability.RequestID(ctx)
-	if claims, ok := auth.FromContext(ctx); ok {
-		event.Subject = claims.Subject
-	}
-
-	logger := observability.Logger(ctx)
-	// The request context is cancelled as soon as the response is written, so
-	// publishing continues on a detached one with its own deadline.
-	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishTimeout)
-
-	go func() {
-		defer cancel()
-		if err := h.publisher.Publish(detached, event); err != nil {
-			logger.Error().Err(err).Str("event_type", event.Type).Msg("publishing route event")
-		}
-	}()
 }
 
 // handleError maps an upstream failure onto an RFC 7807 response.
