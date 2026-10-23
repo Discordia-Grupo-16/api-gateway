@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/auth"
-	"github.com/Discordia-Grupo-16/api-gateway/internal/bus"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/observability"
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
@@ -25,28 +24,6 @@ import (
 )
 
 const testSecret = "a-test-secret-that-is-long-enough"
-
-// recordingPublisher captures the events the gateway emits.
-type recordingPublisher struct {
-	mu     sync.Mutex
-	events []bus.Envelope
-}
-
-func (p *recordingPublisher) Publish(_ context.Context, event bus.Envelope) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.events = append(p.events, event)
-	return nil
-}
-
-func (p *recordingPublisher) Ping(context.Context) error { return nil }
-func (p *recordingPublisher) Close() error               { return nil }
-
-func (p *recordingPublisher) collected() []bus.Envelope {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]bus.Envelope(nil), p.events...)
-}
 
 // fakeChecker is a controllable RevocationChecker for tests.
 type fakeChecker struct {
@@ -178,7 +155,7 @@ type testGatewayOptions struct {
 }
 
 // newGateway assembles a gateway in front of one fake upstream service.
-func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions) (*router.Gateway, *recordingPublisher) {
+func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions) *router.Gateway {
 	t.Helper()
 
 	target, err := url.Parse(upstream.URL)
@@ -199,24 +176,22 @@ func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions
 		t.Fatalf("building the verifier: %v", err)
 	}
 
-	publisher := &recordingPublisher{}
 	gateway, err := router.New(router.Dependencies{
 		Config: cfg,
 		Routes: config.RouteTable{
 			Services: map[string]*config.Service{"identity": {URL: upstream.URL, Target: target}},
 			Routes:   opts.routes,
 		},
-		Verifier:  verifier,
-		Checker:   opts.checker,
-		Publisher: publisher,
-		Logger:    zerolog.Nop(),
+		Verifier: verifier,
+		Checker:  opts.checker,
+		Logger:   zerolog.Nop(),
 	})
 	if err != nil {
 		t.Fatalf("building the gateway: %v", err)
 	}
 	t.Cleanup(func() { _ = gateway.Close() })
 
-	return gateway, publisher
+	return gateway
 }
 
 // publicRoute and protectedRoute are the fixtures most tests route through.
@@ -227,7 +202,6 @@ func publicRoute() config.Route {
 		Service:     "identity",
 		Auth:        config.AuthPublic,
 		StripPrefix: "/api/v1",
-		Publish:     "gateway.auth.login.attempted",
 	}
 }
 
@@ -271,7 +245,7 @@ func assertProblem(t *testing.T, response *http.Response, wantStatus int) proble
 
 func TestPublicRouteReachesUpstreamWithoutToken(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
-	gateway, publisher := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
 
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
@@ -290,25 +264,11 @@ func TestPublicRouteReachesUpstreamWithoutToken(t *testing.T) {
 	if call.requestID == "" {
 		t.Error("the correlation id was not propagated to the upstream")
 	}
-
-	// Publishing is asynchronous, so give the goroutine a moment to run.
-	waitFor(t, func() bool { return len(publisher.collected()) == 1 })
-
-	event := publisher.collected()[0]
-	if event.Type != "gateway.auth.login.attempted" {
-		t.Errorf("event type = %q, want the one declared on the route", event.Type)
-	}
-	if event.ID == "" || event.OccurredAt.IsZero() {
-		t.Errorf("event is missing its idempotency key or timestamp: %+v", event)
-	}
-	if event.CorrelationID != call.requestID {
-		t.Errorf("event correlation id = %q, want the request id %q", event.CorrelationID, call.requestID)
-	}
 }
 
 func TestProtectedRouteRejectsMissingToken(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
 
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil))
@@ -322,7 +282,7 @@ func TestProtectedRouteRejectsMissingToken(t *testing.T) {
 
 func TestProtectedRouteForwardsVerifiedIdentity(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
 
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
 	request.Header.Set("Authorization", "Bearer "+signedToken(t, "user-42", time.Hour))
@@ -346,7 +306,7 @@ func TestProtectedRouteForwardsVerifiedIdentity(t *testing.T) {
 
 func TestClientSuppliedIdentityHeadersAreDiscarded(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
 
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
 	request.Header.Set("Authorization", "Bearer "+signedToken(t, "user-42", time.Hour))
@@ -379,7 +339,7 @@ func TestRoleHeaderIsOmittedWhenTheTokenHasNoRoleClaim(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			upstream, lastCall := newUpstream(t, http.StatusOK)
-			gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
+			gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
 
 			request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
 			request.Header.Set("Authorization", "Bearer "+signedTokenWithClaims(t, "user-42", tt.claims))
@@ -405,7 +365,7 @@ func TestRoleHeaderIsOmittedWhenTheTokenHasNoRoleClaim(t *testing.T) {
 
 func TestExpiredTokenIsRejected(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
 
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
 	request.Header.Set("Authorization", "Bearer "+signedToken(t, "user-42", -time.Minute))
@@ -426,7 +386,7 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 		StripPrefix: "/api/v1",
 		WebSocket:   true,
 	}
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{route}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{route}})
 
 	target := "/api/v1/ws?" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
 	recorder := httptest.NewRecorder()
@@ -463,7 +423,7 @@ func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
 // WebSocket one.
 func TestEveryRouteForwardsTheCorrelationIDAsAUUID(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
 
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
@@ -480,7 +440,7 @@ func TestEveryRouteForwardsTheCorrelationIDAsAUUID(t *testing.T) {
 
 func TestClientSuppliedCorrelationIDIsDiscarded(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
 
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
 	request.Header.Set(observability.CorrelationIDHeader, "forged-by-the-client")
@@ -498,7 +458,7 @@ func TestClientSuppliedCorrelationIDIsDiscarded(t *testing.T) {
 
 func TestUnknownRouteAndMethodProduceProblemDocuments(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
 
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/nothing/here", nil))
@@ -511,7 +471,7 @@ func TestUnknownRouteAndMethodProduceProblemDocuments(t *testing.T) {
 
 func TestUnreachableUpstreamProducesBadGateway(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
 
 	// Stopping the upstream makes every call to it fail at the transport level.
 	upstream.Close()
@@ -526,7 +486,7 @@ func TestRateLimitedRouteAnswers429(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
 	route := publicRoute()
 	route.RateLimit = &config.RateLimitRule{Requests: 2, Window: "1m"}
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{route}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{route}})
 
 	for attempt := 1; attempt <= 2; attempt++ {
 		recorder := httptest.NewRecorder()
@@ -547,7 +507,7 @@ func TestRateLimitedRouteAnswers429(t *testing.T) {
 
 func TestMonitoringEndpointsHaveDistinctSemantics(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
 
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/livez", nil))
@@ -575,9 +535,6 @@ func TestMonitoringEndpointsHaveDistinctSemantics(t *testing.T) {
 	if body.Status != "ready" {
 		t.Errorf("readiness status = %q, want %q", body.Status, "ready")
 	}
-	if body.Checks["bus"] != "ok" {
-		t.Errorf("readiness must report on the bus dependency, got %+v", body.Checks)
-	}
 	if body.Upstreams["identity"] != "closed" {
 		t.Errorf("readiness must report upstream breaker states, got %+v", body.Upstreams)
 	}
@@ -585,7 +542,7 @@ func TestMonitoringEndpointsHaveDistinctSemantics(t *testing.T) {
 
 func TestCORSPreflightIsAnsweredForAllowedOrigin(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
 
 	request := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/login", nil)
 	request.Header.Set("Origin", "http://localhost:5173")
@@ -604,7 +561,7 @@ func TestCORSPreflightIsAnsweredForAllowedOrigin(t *testing.T) {
 
 func TestCORSPreflightIsNotAnsweredForUnknownOrigin(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{publicRoute()}})
 
 	request := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/login", nil)
 	request.Header.Set("Origin", "http://evil.example")
@@ -620,7 +577,7 @@ func TestCORSPreflightIsNotAnsweredForUnknownOrigin(t *testing.T) {
 
 func TestGlobalRateLimitAppliesToEveryRoute(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+	gateway := newGateway(t, upstream, testGatewayOptions{
 		rateLimit: config.RateLimit{Enabled: true, Requests: 1, Window: time.Minute},
 		routes:    []config.Route{publicRoute()},
 	})
@@ -642,24 +599,10 @@ func TestRouterRejectsMissingVerifier(t *testing.T) {
 	}
 }
 
-// waitFor polls condition until it holds or the test times out.
-func waitFor(t *testing.T, condition func() bool) {
-	t.Helper()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if condition() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("timed out waiting for the expected condition")
-}
-
 func TestRevokedTokenIsRejected(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
 	checker := &fakeChecker{revoked: map[string]bool{"revoked-jti": true}}
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+	gateway := newGateway(t, upstream, testGatewayOptions{
 		routes:  []config.Route{protectedRoute()},
 		checker: checker,
 	})
@@ -680,7 +623,7 @@ func TestRevokedTokenIsRejected(t *testing.T) {
 func TestRevocationCheckFailsOpen(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
 	checker := &fakeChecker{err: errors.New("redis: connection refused")}
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+	gateway := newGateway(t, upstream, testGatewayOptions{
 		routes:  []config.Route{protectedRoute()},
 		checker: checker,
 	})
@@ -704,7 +647,7 @@ func TestTokenWithoutJTISkipsRevocationCheck(t *testing.T) {
 	// A checker that rejects everything: if the middleware calls it, the test
 	// will fail with a 401.
 	checker := &fakeChecker{err: errors.New("should not be called")}
-	gateway, _ := newGateway(t, upstream, testGatewayOptions{
+	gateway := newGateway(t, upstream, testGatewayOptions{
 		routes:  []config.Route{protectedRoute()},
 		checker: checker,
 	})

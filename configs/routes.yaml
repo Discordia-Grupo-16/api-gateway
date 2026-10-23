@@ -15,7 +15,6 @@
 #   auth          `public` (no token) or `required` (valid JWT)
 #   strip_prefix  removed before forwarding, so upstreams ignore the public prefix
 #   websocket     true for connections upgraded instead of proxied as plain HTTP
-#   publish       event type emitted to the bus after a successful request
 #   rate_limit    per-route allowance, tighter than the global one
 # ---------------------------------------------------------------------------
 
@@ -36,7 +35,6 @@ routes:
     service: identity
     auth: public
     strip_prefix: /api/v1
-    publish: gateway.auth.register.attempted
     rate_limit:
       requests: 5
       window: 1m
@@ -46,7 +44,6 @@ routes:
     service: identity
     auth: public
     strip_prefix: /api/v1
-    publish: gateway.auth.login.attempted
     rate_limit:
       requests: 5
       window: 1m
@@ -56,7 +53,6 @@ routes:
     service: identity
     auth: public
     strip_prefix: /api/v1
-    publish: gateway.auth.login.attempted
     rate_limit:
       requests: 5
       window: 1m

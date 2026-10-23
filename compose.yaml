@@ -27,7 +27,6 @@ services:
       JWT_ISSUER: ""
       JWT_AUDIENCE: ""
       CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:5174,http://localhost:3000"
-      BUS_DRIVER: log
       UPSTREAM_IDENTITY_URL: http://echo-upstream:8080
       UPSTREAM_COMMUNITY_URL: http://host.docker.internal:8000
       UPSTREAM_CHAT_URL: http://echo-upstream:8080
@@ -53,8 +52,9 @@ services:
     expose:
       - "8080"
 
-  # Present so the gateway can be pointed at a real broker as soon as the
-  # shared Pub/Sub client (INF-06) lands. Until then BUS_DRIVER=log is enough.
+  # The platform's broker. The gateway does not use it (ADR-0009: it does not
+  # publish); it lives in this file because the shared compose in `docs/infra`
+  # includes it, and `chat` and `community` connect to it.
   rabbitmq:
     image: rabbitmq:4-management-alpine
     ports:

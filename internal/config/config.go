@@ -25,13 +25,6 @@ const (
 	AlgRS256 = "RS256"
 )
 
-// Supported values for the BUS_DRIVER variable.
-const (
-	BusNoop     = "noop"
-	BusLog      = "log"
-	BusRabbitMQ = "rabbitmq"
-)
-
 // Config holds the complete runtime configuration of the gateway.
 type Config struct {
 	Environment     string
@@ -49,7 +42,6 @@ type Config struct {
 
 	JWT       JWT
 	CORS      CORS
-	Bus       Bus
 	Redis     Redis
 	RateLimit RateLimit
 }
@@ -76,13 +68,6 @@ type JWT struct {
 // CORS holds the browser origins allowed to call the gateway.
 type CORS struct {
 	AllowedOrigins []string
-}
-
-// Bus holds the settings of the Pub/Sub publisher.
-type Bus struct {
-	Driver   string
-	URL      string
-	Exchange string
 }
 
 // Redis holds the connection settings for the shared Redis used by the token
@@ -133,11 +118,6 @@ func Load() (Config, error) {
 		},
 		CORS: CORS{
 			AllowedOrigins: list("CORS_ALLOWED_ORIGINS"),
-		},
-		Bus: Bus{
-			Driver:   strings.ToLower(env("BUS_DRIVER", BusLog)),
-			URL:      env("BUS_URL", ""),
-			Exchange: env("BUS_EXCHANGE", "discordia.events"),
 		},
 		Redis: Redis{
 			Host:     env("REDIS_HOST", ""),
@@ -201,17 +181,6 @@ func (c Config) validate() error {
 
 	if c.RateLimit.Enabled && c.RateLimit.Requests <= 0 {
 		problems = append(problems, errors.New("RATE_LIMIT_REQUESTS must be greater than 0 when rate limiting is enabled"))
-	}
-
-	switch c.Bus.Driver {
-	case BusNoop, BusLog:
-	case BusRabbitMQ:
-		if c.Bus.URL == "" {
-			problems = append(problems, errors.New("BUS_URL is required when BUS_DRIVER is rabbitmq"))
-		}
-	default:
-		problems = append(problems, fmt.Errorf(
-			"BUS_DRIVER must be one of %q, %q, %q; got %q", BusNoop, BusLog, BusRabbitMQ, c.Bus.Driver))
 	}
 
 	return errors.Join(problems...)
