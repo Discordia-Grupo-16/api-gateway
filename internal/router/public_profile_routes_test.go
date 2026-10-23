@@ -15,15 +15,24 @@ import (
 
 const publicProfileUserID = "5b0f8a7e-3c1d-4e29-9a6b-2d7c41f0e8a3"
 
-// shippedGateway assembles the gateway from the route table committed to the
+// shippedUpstreams is a gateway built from the committed route table and the
+// recorder of what each fake upstream received.
+type shippedUpstreams struct {
+	gateway   *router.Gateway
+	identity  func() upstreamCall
+	community func() upstreamCall
+	chat      func() upstreamCall
+}
+
+// newShippedGateway assembles the gateway from the route table committed to the
 // repository, with one fake upstream per service. Routing the real table is what
 // proves a path declared in routes.yaml reaches the service that owns it.
-func shippedGateway(t *testing.T) (gateway *router.Gateway, identity, community func() upstreamCall) {
+func newShippedGateway(t *testing.T) shippedUpstreams {
 	t.Helper()
 
 	identityServer, identityCall := newUpstream(t, http.StatusOK)
 	communityServer, communityCall := newUpstream(t, http.StatusOK)
-	chatServer, _ := newUpstream(t, http.StatusOK)
+	chatServer, chatCall := newUpstream(t, http.StatusOK)
 
 	t.Setenv("UPSTREAM_IDENTITY_URL", identityServer.URL)
 	t.Setenv("UPSTREAM_COMMUNITY_URL", communityServer.URL)
@@ -45,7 +54,7 @@ func shippedGateway(t *testing.T) (gateway *router.Gateway, identity, community 
 		t.Fatalf("building the verifier: %v", err)
 	}
 
-	gateway, err = router.New(router.Dependencies{
+	gateway, err := router.New(router.Dependencies{
 		Config:   cfg,
 		Routes:   table,
 		Verifier: verifier,
@@ -56,7 +65,15 @@ func shippedGateway(t *testing.T) (gateway *router.Gateway, identity, community 
 	}
 	t.Cleanup(func() { _ = gateway.Close() })
 
-	return gateway, identityCall, communityCall
+	return shippedUpstreams{gateway: gateway, identity: identityCall, community: communityCall, chat: chatCall}
+}
+
+// shippedGateway is newShippedGateway for the tests that only look at identity
+// and community.
+func shippedGateway(t *testing.T) (gateway *router.Gateway, identity, community func() upstreamCall) {
+	t.Helper()
+	s := newShippedGateway(t)
+	return s.gateway, s.identity, s.community
 }
 
 func authorized(t *testing.T, method, target string) *http.Request {

@@ -723,3 +723,65 @@ func TestTokenWithoutJTISkipsRevocationCheck(t *testing.T) {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")
 	}
 }
+
+func TestVoiceTokenRoute(t *testing.T) {
+	const channelID = "9f1c0b6e-2a4d-4c1e-9b7a-1d2e3f4a5b6c"
+	target := "/api/v1/channels/" + channelID + "/voice-tokens"
+
+	tests := []struct {
+		name           string
+		authorized     bool
+		expectedStatus int
+	}{
+		{name: "with a token it reaches chat", authorized: true, expectedStatus: http.StatusOK},
+		{name: "without a token it answers 401", expectedStatus: http.StatusUnauthorized},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			shipped := newShippedGateway(t)
+			gateway, chat := shipped.gateway, shipped.chat
+			request := httptest.NewRequest(http.MethodPost, target, nil)
+			if tt.authorized {
+				request = authorized(t, http.MethodPost, target)
+			}
+
+			recorder := httptest.NewRecorder()
+			gateway.ServeHTTP(recorder, request)
+
+			if recorder.Code != tt.expectedStatus {
+				t.Fatalf("status = %d, want %d", recorder.Code, tt.expectedStatus)
+			}
+			call := chat()
+			if !tt.authorized {
+				if call.path != "" {
+					t.Errorf("chat received %q: an unauthenticated request must not reach it", call.path)
+				}
+				return
+			}
+			if want := "/channels/" + channelID + "/voice-tokens"; call.path != want {
+				t.Errorf("chat path = %q, want %q", call.path, want)
+			}
+			if call.userID != "caller-1" {
+				t.Errorf("chat X-User-Id = %q, want %q", call.userID, "caller-1")
+			}
+		})
+	}
+}
+
+func TestVoiceTokenRouteIsRateLimited(t *testing.T) {
+	const target = "/api/v1/channels/9f1c0b6e-2a4d-4c1e-9b7a-1d2e3f4a5b6c/voice-tokens"
+	gateway := newShippedGateway(t).gateway
+
+	for attempt := 1; attempt <= 30; attempt++ {
+		recorder := httptest.NewRecorder()
+		gateway.ServeHTTP(recorder, authorized(t, http.MethodPost, target))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("attempt %d: status = %d, want 200", attempt, recorder.Code)
+		}
+	}
+
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, authorized(t, http.MethodPost, target))
+
+	assertProblem(t, recorder.Result(), http.StatusTooManyRequests)
+}
