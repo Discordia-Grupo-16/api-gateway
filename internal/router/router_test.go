@@ -339,7 +339,7 @@ func TestRoleHeaderIsOmittedWhenTheTokenHasNoRoleClaim(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			upstream, lastCall := newUpstream(t, http.StatusOK)
-			gateway, _ := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
+			gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{protectedRoute()}})
 
 			request := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
 			request.Header.Set("Authorization", "Bearer "+signedTokenWithClaims(t, "user-42", tt.claims))
