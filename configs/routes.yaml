@@ -227,3 +227,11 @@ routes:
     service: identity
     auth: required
     strip_prefix: /api/v1
+
+  # Staff only (SCRUM-81 suspend, SCRUM-82 reactivate). identity checks the role
+  # from X-User-Role and answers 403 itself (contract D4).
+  - path: /api/v1/admin/users/{userId}/suspension
+    methods: [POST, DELETE]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
