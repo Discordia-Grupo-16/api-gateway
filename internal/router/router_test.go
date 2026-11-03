@@ -51,6 +51,7 @@ type upstreamCall struct {
 	legacyRoles   string
 	requestID     string
 	correlationID string
+	body          string
 }
 
 // newUpstream starts a fake service that records the last call it received.
@@ -61,8 +62,10 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 	var last upstreamCall
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		last = upstreamCall{
+			body:          string(body),
 			method:        r.Method,
 			path:          r.URL.Path,
 			query:         r.URL.RawQuery,
