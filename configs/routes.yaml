@@ -268,3 +268,11 @@ routes:
     service: identity
     auth: required
     strip_prefix: /api/v1
+
+  # Staff only (SCRUM-83 list servers). community checks the role
+  # from X-User-Role
+  - path: /api/v1/admin/servers
+    methods: [ GET ]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
