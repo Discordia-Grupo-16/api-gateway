@@ -149,6 +149,37 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Ownership transfer (SCRUM-35) ---------------------------------------
+  # The owner proposes, cancels and reads the last transfer of the server; the
+  # recipient accepts or rejects it. Every action is on the single pending
+  # transfer of the server, so there is no transfer id in the path.
+  - path: /api/v1/servers/{serverId}/ownership-transfer
+    methods: [GET, POST, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/ownership-transfer/acceptance
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/ownership-transfer/rejection
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # The transfers waiting for the caller's answer belong to community. Like the
+  # read-state paths, it is a longer literal than /users/me and /users/{userId},
+  # so it never falls into identity's routes.
+  - path: /api/v1/users/me/ownership-transfers
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Moderation: kick a member (story 68) -------------------------------
   # Not the same route as /members/me: chi prefers the static segment, so
   # leaving keeps going to its own route.
