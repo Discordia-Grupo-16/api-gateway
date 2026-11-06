@@ -264,6 +264,24 @@ routes:
       requests: 30
       window: 1m
 
+  # --- Voice participants (SCRUM-54) ---------------------------------------
+  # Called by LiveKit, not by a client. `public` only means the gateway does
+  # not check a JWT: chat authenticates the call with LiveKit's signature,
+  # which travels in Authorization and covers the raw body.
+  # No rate_limit of its own: the global per-IP allowance already throttles it
+  # and runs first, so a route-level number would never be reached.
+  - path: /api/v1/webhooks/livekit
+    methods: [POST]
+    service: chat
+    auth: public
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/voice-participants
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # One socket per user, not per channel: chat multiplexes every channel of
   # the user's servers over it and each frame carries its channelId
   # (chat's openapi.yaml, GET /api/v1/ws).

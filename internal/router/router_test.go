@@ -47,6 +47,7 @@ type upstreamCall struct {
 	path          string
 	query         string
 	userID        string
+	authorization string
 	role          string
 	legacyRoles   string
 	requestID     string
@@ -70,6 +71,7 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 			path:          r.URL.Path,
 			query:         r.URL.RawQuery,
 			userID:        r.Header.Get(auth.HeaderUserID),
+			authorization: r.Header.Get("Authorization"),
 			role:          r.Header.Get(auth.HeaderUserRole),
 			legacyRoles:   r.Header.Get("X-User-Roles"),
 			requestID:     r.Header.Get(observability.RequestIDHeader),
