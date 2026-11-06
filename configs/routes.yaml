@@ -230,6 +230,28 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Unread and read state (SCRUM-75, SCRUM-76) --------------------------
+  # chat owns the read state. The two /users/me/* paths go to chat and not to
+  # identity, which owns the bare /api/v1/users/me: they are longer literals,
+  # so they never fall into /users/me or /users/{userId}.
+  - path: /api/v1/users/me/unread
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/read-all
+    methods: [PUT]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/channels/{channelId}/read
+    methods: [PUT]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Voice channel (SCRUM-51) --------------------------------------------
   # chat authorises the caller against its projection and signs a short-lived
   # LiveKit token; the audio never goes through the gateway (ADR-0005).
