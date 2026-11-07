@@ -258,6 +258,65 @@ func TestShippedRouteTableRoutesPasswordRecoveryPubliclyWithTightLimits(t *testi
 	}
 }
 
+func TestShippedRouteTableRoutesTwoFactorWithTheRightAuthAndLimits(t *testing.T) {
+	// /sessions/mfa is the second step of a login, so it is public (the caller has
+	// only the mfaToken) and throttled per IP. The /users/me/mfa/* routes need a
+	// session, and the three that check a typed secret carry their own limit. A
+	// route that went missing, turned public or lost its limit would pass every
+	// other test: the upstream is never reached.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	type want struct {
+		public   bool
+		requests int // 0 means no per-route limit
+		window   time.Duration
+	}
+	wanted := map[string]want{
+		"/api/v1/sessions/mfa":                {true, 5, time.Minute},
+		"/api/v1/users/me/mfa/setup":          {false, 0, 0},
+		"/api/v1/users/me/mfa/enable":         {false, 5, time.Minute},
+		"/api/v1/users/me/mfa/recovery-codes": {false, 5, time.Minute},
+		"/api/v1/users/me/mfa/disable":        {false, 5, time.Minute},
+	}
+	found := make(map[string]bool, len(wanted))
+	for _, route := range table.Routes {
+		w, ok := wanted[route.Path]
+		if !ok {
+			continue
+		}
+		found[route.Path] = true
+		if route.Service != "identity" || route.RequiresAuth() == w.public {
+			t.Errorf("%s = service %q, requires auth %v, want identity and public=%v", route.Path, route.Service, route.RequiresAuth(), w.public)
+		}
+		if len(route.Methods) != 1 || route.Methods[0] != "POST" {
+			t.Errorf("%s methods = %v, want only POST", route.Path, route.Methods)
+		}
+		if w.requests == 0 {
+			continue
+		}
+		if route.RateLimit == nil {
+			t.Errorf("%s has no rate_limit: it checks a secret the caller types, so it must be throttled per IP", route.Path)
+			continue
+		}
+		if route.RateLimit.Requests != w.requests || route.RateLimit.WindowDuration() != w.window {
+			t.Errorf("%s rate limit = %d per %v, want %d per %v",
+				route.Path, route.RateLimit.Requests, route.RateLimit.WindowDuration(), w.requests, w.window)
+		}
+	}
+	for path := range wanted {
+		if !found[path] {
+			t.Errorf("%s is not declared: two-factor authentication would answer 404 at the gateway", path)
+		}
+	}
+}
+
 func TestShippedRouteTableHasNoDeadAuthRoutes(t *testing.T) {
 	// identity serves login and refresh at /sessions and /sessions/refresh. The
 	// /auth/* paths pointed at endpoints it does not have, so they only ever
