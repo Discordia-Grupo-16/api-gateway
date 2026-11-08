@@ -150,6 +150,7 @@ that matter most:
   | `CORS_ALLOWED_ORIGINS` | — | Comma separated; a browser origin not listed is refused. Every environment must list its deployed web-app and backoffice origins |
 | `RATE_LIMIT_REQUESTS` / `_WINDOW` | `300` / `1m` | The global allowance |
 | `TRUST_PROXY_HEADERS` | `false` | Only enable behind a load balancer that sets `X-Forwarded-For` |
+| `WS_ALLOW_QUERY_TOKEN` | `true` | Also accept `?access_token=` on the WebSocket while clients move to tickets. Set to `false` to close the transition |
 
 The gateway **validates its configuration at startup and reports every problem
 at once**, so a bad deployment fails immediately with a complete diagnosis
@@ -163,7 +164,7 @@ Adding an endpoint is a change to `configs/routes.yaml` — no Go code:
 - path: /api/v1/servers/{serverId}/channels
   methods: [GET, POST]
   service: community        # key under `services`
-  auth: required            # `public` or `required`
+  auth: required            # `public`, `required` or `ticket` (WebSocket only)
   strip_prefix: /api/v1     # removed before forwarding
   rate_limit:               # optional, tighter than the global allowance
     requests: 30
@@ -174,6 +175,22 @@ Adding an endpoint is a change to `configs/routes.yaml` — no Go code:
 The table is validated when it loads: an unknown service, a duplicated route, a
 malformed rate limit or an unset `UPSTREAM_*_URL` stops the gateway from
 starting.
+
+### The WebSocket ticket
+
+The browser WebSocket API cannot set headers, and a token in the URL ends up in
+logs. So the socket is opened with a one-use ticket instead:
+
+1. The client calls `POST /api/v1/ws-ticket` with its access token. The gateway
+   answers it itself (`handler: ws-ticket`, no upstream) with
+   `{ "data": { "ticket": "...", "expiresIn": 30 } }`.
+2. It opens `GET /api/v1/ws?ticket=...`. The route is `auth: ticket`: the gateway
+   redeems the ticket, checks that the session was not revoked since, and
+   forwards the same `X-User-*` headers as with a JWT.
+
+Tickets live 30 seconds in the shared Redis (`wsticket:<sha256>`), are redeemed
+with an atomic `GETDEL`, and are never forwarded upstream. If Redis is down the
+handshake is refused with 503 instead of letting anyone in.
 
 ## Monitoring endpoints
 

@@ -60,22 +60,36 @@ func Authenticate(verifier auth.Verifier, source TokenSource, checker auth.Revoc
 				return
 			}
 
-			if checker != nil && claims.ID != "" {
-				revoked, rErr := checker.IsRevoked(r.Context(), claims.ID)
-				if rErr != nil {
-					logger := observability.Logger(r.Context())
-					logger.Warn().Err(rErr).
-						Str("jti", claims.ID).
-						Msg("revocation check failed, proceeding (fail open)")
-				} else if revoked {
-					unauthorized(w, r, "invalid_token", errors.New("token has been revoked"))
-					return
-				}
+			if revoked(w, r, checker, claims.ID) {
+				return
 			}
 
 			next.ServeHTTP(w, r.WithContext(auth.WithClaims(r.Context(), claims)))
 		})
 	}
+}
+
+// revoked answers 401 and reports true when the token's jti is blacklisted.
+//
+// A Redis failure is fail-open: the status is unknown, so the request goes on
+// and the outage is logged. A blank jti is never checked.
+func revoked(w http.ResponseWriter, r *http.Request, checker auth.RevocationChecker, jti string) bool {
+	if checker == nil || jti == "" {
+		return false
+	}
+
+	isRevoked, err := checker.IsRevoked(r.Context(), jti)
+	if err != nil {
+		logger := observability.Logger(r.Context())
+		logger.Warn().Err(err).
+			Str("jti", jti).
+			Msg("revocation check failed, proceeding (fail open)")
+		return false
+	}
+	if isRevoked {
+		unauthorized(w, r, "invalid_token", errors.New("token has been revoked"))
+	}
+	return isRevoked
 }
 
 // extractToken reads the token from the sources the route allows.

@@ -155,6 +155,10 @@ type testGatewayOptions struct {
 	rateLimit config.RateLimit
 	routes    []config.Route
 	checker   auth.RevocationChecker
+	// tickets defaults to a working in-memory store.
+	tickets auth.TicketStore
+	// allowQueryToken mirrors WS_ALLOW_QUERY_TOKEN.
+	allowQueryToken bool
 }
 
 // newGateway assembles a gateway in front of one fake upstream service.
@@ -172,6 +176,8 @@ func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions
 		CORS:            config.CORS{AllowedOrigins: []string{"http://localhost:5173"}},
 		RateLimit:       opts.rateLimit,
 		JWT:             config.JWT{Algorithm: config.AlgHS256, Secret: testSecret},
+
+		WSAllowQueryToken: opts.allowQueryToken,
 	}
 
 	verifier, err := auth.NewVerifier(cfg.JWT)
@@ -179,8 +185,14 @@ func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions
 		t.Fatalf("building the verifier: %v", err)
 	}
 
+	tickets := opts.tickets
+	if tickets == nil {
+		tickets = newFakeTickets()
+	}
+
 	gateway, err := router.New(router.Dependencies{
-		Config: cfg,
+		Tickets: tickets,
+		Config:  cfg,
 		Routes: config.RouteTable{
 			Services: map[string]*config.Service{"identity": {URL: upstream.URL, Target: target}},
 			Routes:   opts.routes,
