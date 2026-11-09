@@ -230,6 +230,18 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Edit and delete a message (SCRUM-44, SCRUM-45) ----------------------
+  # chat owns the message and authorises the caller (author, or
+  # MANAGE_MESSAGES for DELETE) against its projection. Sending stays on the
+  # WebSocket; only these two go over HTTP. A path with a trailing id is a
+  # distinct literal from the history route above, so GET .../messages is
+  # unaffected.
+  - path: /api/v1/channels/{channelId}/messages/{messageId}
+    methods: [PATCH, DELETE]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Unread and read state (SCRUM-75, SCRUM-76) --------------------------
   # chat owns the read state. The two /users/me/* paths go to chat and not to
   # identity, which owns the bare /api/v1/users/me: they are longer literals,
