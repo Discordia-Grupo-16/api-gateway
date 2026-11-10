@@ -276,3 +276,11 @@ routes:
     service: community
     auth: required
     strip_prefix: /api/v1
+
+  # Staff only (SCRUM-84 delete servers). community checks the role
+  # from X-User-Role
+  - path: /api/v1/admin/servers/{serverId}
+    methods: [ DELETE ]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
