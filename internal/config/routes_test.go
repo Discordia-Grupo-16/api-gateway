@@ -336,3 +336,35 @@ func TestShippedRouteTableHasNoDeadAuthRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestShippedRouteTableRoutesGoogleLoginPubliclyWithALimit(t *testing.T) {
+	// The caller holds a Google ID token and no session, so the route is public,
+	// and that is exactly why it carries a per-IP limit. A route that went missing,
+	// turned protected or lost its limit would pass every other test: the upstream
+	// is never reached.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	for _, route := range table.Routes {
+		if route.Path != "/api/v1/sessions/google" {
+			continue
+		}
+		if route.Service != "identity" || route.RequiresAuth() {
+			t.Errorf("%s = service %q, requires auth %v, want identity and public", route.Path, route.Service, route.RequiresAuth())
+		}
+		if len(route.Methods) != 1 || route.Methods[0] != "POST" {
+			t.Errorf("%s methods = %v, want only POST", route.Path, route.Methods)
+		}
+		if route.RateLimit == nil || route.RateLimit.Requests != 10 || route.RateLimit.WindowDuration() != time.Minute {
+			t.Errorf("%s rate limit = %+v, want 10 a minute", route.Path, route.RateLimit)
+		}
+		return
+	}
+	t.Error("/api/v1/sessions/google is not declared: the Google login would answer 404 at the gateway")
+}
