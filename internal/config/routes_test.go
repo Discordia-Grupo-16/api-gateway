@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 )
@@ -255,5 +256,76 @@ func TestShippedRouteTableDeclaresTheWebSocketTicketFlow(t *testing.T) {
 	}
 	if ticket.RateLimit == nil || ticket.RateLimit.Requests != 30 {
 		t.Errorf("/api/v1/ws-ticket rate limit = %+v, want 30 a minute", ticket.RateLimit)
+	}
+}
+
+func TestShippedRouteTableRoutesPasswordRecoveryPubliclyWithTightLimits(t *testing.T) {
+	// Recovery is requested by someone with no session, so these routes are
+	// public, and that is exactly why they carry the per-IP limit the assignment
+	// asks for. A route that went missing or lost its limit would pass every
+	// other test: the upstream is never reached and nothing else reads this file.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	wanted := map[string]struct {
+		requests int
+		window   time.Duration
+	}{
+		"/api/v1/password-resets":         {5, 15 * time.Minute},
+		"/api/v1/password-resets/check":   {10, time.Minute},
+		"/api/v1/password-resets/confirm": {10, time.Minute},
+	}
+	found := make(map[string]bool, len(wanted))
+	for _, route := range table.Routes {
+		want, ok := wanted[route.Path]
+		if !ok {
+			continue
+		}
+		found[route.Path] = true
+		if route.Service != "identity" || route.RequiresAuth() {
+			t.Errorf("%s = service %q, requires auth %v, want identity and public", route.Path, route.Service, route.RequiresAuth())
+		}
+		if len(route.Methods) != 1 || route.Methods[0] != "POST" {
+			t.Errorf("%s methods = %v, want only POST", route.Path, route.Methods)
+		}
+		if route.RateLimit == nil {
+			t.Errorf("%s has no rate_limit: a public recovery endpoint must be throttled per IP", route.Path)
+			continue
+		}
+		if route.RateLimit.Requests != want.requests || route.RateLimit.WindowDuration() != want.window {
+			t.Errorf("%s rate limit = %d per %v, want %d per %v",
+				route.Path, route.RateLimit.Requests, route.RateLimit.WindowDuration(), want.requests, want.window)
+		}
+	}
+	for path := range wanted {
+		if !found[path] {
+			t.Errorf("%s is not declared: password recovery would answer 404 at the gateway", path)
+		}
+	}
+}
+
+func TestShippedRouteTableHasNoDeadAuthRoutes(t *testing.T) {
+	// identity serves login and refresh at /sessions and /sessions/refresh. The
+	// /auth/* paths pointed at endpoints it does not have, so they only ever
+	// produced a 404 from the upstream, on a public route with its own allowance.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	for _, route := range table.Routes {
+		if strings.HasPrefix(route.Path, "/api/v1/auth/") {
+			t.Errorf("%s is declared, but identity has no such endpoint", route.Path)
+		}
 	}
 }
