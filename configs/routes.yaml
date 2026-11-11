@@ -249,7 +249,7 @@ routes:
     strip_prefix: /api/v1
 
   - path: /api/v1/servers/{serverId}/roles/{roleId}
-    methods: [PATCH]
+    methods: [PATCH, DELETE]
     service: community
     auth: required
     strip_prefix: /api/v1
