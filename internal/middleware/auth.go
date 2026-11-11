@@ -9,20 +9,6 @@ import (
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
 )
 
-// TokenSource says where a route is allowed to carry its access token.
-type TokenSource int
-
-const (
-	// TokenFromHeader only accepts an "Authorization: Bearer" header. This is
-	// the default for every REST route.
-	TokenFromHeader TokenSource = iota
-	// TokenFromHeaderOrQuery additionally accepts ?access_token=, which is the
-	// only option for WebSocket routes: the browser WebSocket API cannot set
-	// request headers. The access log never records the query string, so the
-	// token does not leak there.
-	TokenFromHeaderOrQuery
-)
-
 // StripIdentityHeaders removes the identity headers from every incoming
 // request, on public and protected routes alike.
 //
@@ -45,10 +31,10 @@ func StripIdentityHeaders(next http.Handler) http.Handler {
 // When checker is non-nil, verified tokens are also checked against the
 // revocation blacklist. A Redis failure is treated as fail-open:
 // the request proceeds and a warning is logged.
-func Authenticate(verifier auth.Verifier, source TokenSource, checker auth.RevocationChecker) func(http.Handler) http.Handler {
+func Authenticate(verifier auth.Verifier, checker auth.RevocationChecker) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token, err := extractToken(r, source)
+			token, err := auth.BearerToken(r)
 			if err != nil {
 				unauthorized(w, r, "invalid_request", err)
 				return
@@ -90,21 +76,6 @@ func revoked(w http.ResponseWriter, r *http.Request, checker auth.RevocationChec
 		unauthorized(w, r, "invalid_token", errors.New("token has been revoked"))
 	}
 	return isRevoked
-}
-
-// extractToken reads the token from the sources the route allows.
-func extractToken(r *http.Request, source TokenSource) (string, error) {
-	token, err := auth.BearerToken(r)
-	if err == nil {
-		return token, nil
-	}
-
-	if source == TokenFromHeaderOrQuery && errors.Is(err, auth.ErrMissingToken) {
-		if queryToken := r.URL.Query().Get(auth.QueryTokenParam); queryToken != "" {
-			return queryToken, nil
-		}
-	}
-	return "", err
 }
 
 // unauthorized logs why the request was refused and answers with RFC 7807.

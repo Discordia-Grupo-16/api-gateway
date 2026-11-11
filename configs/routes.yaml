@@ -272,8 +272,8 @@ routes:
   # (chat's openapi.yaml, GET /api/v1/ws).
   #
   # The handshake carries a one-use ticket (?ticket=), not the access token, so
-  # no URL holds a credential (SCRUM-150, ADR-0008). While WS_ALLOW_QUERY_TOKEN
-  # is on, the old ?access_token= is still accepted.
+  # no URL holds a credential (SCRUM-150, ADR-0008). The old ?access_token= is
+  # refused.
   - path: /api/v1/ws
     methods: [GET]
     service: chat

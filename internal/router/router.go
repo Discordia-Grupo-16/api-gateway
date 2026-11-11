@@ -188,19 +188,9 @@ func (g *Gateway) routeMiddleware(route config.Route, deps Dependencies) []func(
 
 	switch {
 	case route.UsesTicket():
-		// While WS_ALLOW_QUERY_TOKEN is on, a handshake without a ticket falls
-		// back to the JWT in the query string.
-		var legacy func(http.Handler) http.Handler
-		if deps.Config.WSAllowQueryToken {
-			legacy = middleware.Authenticate(deps.Verifier, middleware.TokenFromHeaderOrQuery, deps.Checker)
-		}
-		chain = append(chain, middleware.RedeemTicket(deps.Tickets, deps.Checker, legacy))
+		chain = append(chain, middleware.RedeemTicket(deps.Tickets, deps.Checker))
 	case route.RequiresAuth():
-		source := middleware.TokenFromHeader
-		if route.WebSocket {
-			source = middleware.TokenFromHeaderOrQuery
-		}
-		chain = append(chain, middleware.Authenticate(deps.Verifier, source, deps.Checker))
+		chain = append(chain, middleware.Authenticate(deps.Verifier, deps.Checker))
 	}
 
 	if rule := route.RateLimit; rule != nil {

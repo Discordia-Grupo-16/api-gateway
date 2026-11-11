@@ -72,10 +72,12 @@ algorithm-confusion attacks impossible; it requires an expiry and a non-empty
 interface exists so the move to RS256/JWKS in CP2 is an implementation change,
 not a redesign.
 
-WebSocket routes additionally accept the token as `?access_token=`, because the
-browser WebSocket API cannot set request headers. The parameter is removed
-before forwarding and the access log never records query strings, so the token
-does not reach an upstream log.
+The WebSocket handshake cannot carry an `Authorization` header, because the
+browser API does not allow it. Instead of the token in the URL, the client asks
+`POST /api/v1/ws-ticket` for a ticket that is valid for 30 seconds and can be
+redeemed once, and opens the socket with `?ticket=` (SCRUM-150, ADR-0008). The
+ticket is removed before forwarding and the access log never records query
+strings, so no credential reaches an upstream log.
 
 ### Rate limiting in two layers
 

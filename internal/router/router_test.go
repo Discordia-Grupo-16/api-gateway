@@ -157,8 +157,6 @@ type testGatewayOptions struct {
 	checker   auth.RevocationChecker
 	// tickets defaults to a working in-memory store.
 	tickets auth.TicketStore
-	// allowQueryToken mirrors WS_ALLOW_QUERY_TOKEN.
-	allowQueryToken bool
 }
 
 // newGateway assembles a gateway in front of one fake upstream service.
@@ -176,8 +174,6 @@ func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions
 		CORS:            config.CORS{AllowedOrigins: []string{"http://localhost:5173"}},
 		RateLimit:       opts.rateLimit,
 		JWT:             config.JWT{Algorithm: config.AlgHS256, Secret: testSecret},
-
-		WSAllowQueryToken: opts.allowQueryToken,
 	}
 
 	verifier, err := auth.NewVerifier(cfg.JWT)
@@ -391,29 +387,22 @@ func TestExpiredTokenIsRejected(t *testing.T) {
 	assertProblem(t, recorder.Result(), http.StatusUnauthorized)
 }
 
-func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
+func TestWebSocketHandshakeWithATicketReachesTheUpstream(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
-	route := config.Route{
-		Path:        "/api/v1/ws",
-		Methods:     []string{"GET"},
-		Service:     "identity",
-		Auth:        config.AuthRequired,
-		StripPrefix: "/api/v1",
-		WebSocket:   true,
-	}
-	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{route}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: wsRoutes()})
 
-	target := "/api/v1/ws?" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
+	ticket := issueTicket(t, gateway, signedToken(t, "user-42", time.Hour))
+	target := "/api/v1/ws?" + auth.QueryTicketParam + "=" + ticket
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
 
 	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: the browser WebSocket API cannot send an Authorization header", recorder.Code)
+		t.Fatalf("status = %d, want 200: the browser WebSocket API cannot send an Authorization header, so the ticket is the way in", recorder.Code)
 	}
 
 	call := lastCall()
-	if strings.Contains(call.query, auth.QueryTokenParam) {
-		t.Errorf("upstream query = %q: the access token must not be forwarded", call.query)
+	if strings.Contains(call.query, auth.QueryTicketParam) {
+		t.Errorf("upstream query = %q: the ticket must not be forwarded", call.query)
 	}
 	if call.userID != "user-42" {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")

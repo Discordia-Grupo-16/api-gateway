@@ -150,7 +150,6 @@ that matter most:
   | `CORS_ALLOWED_ORIGINS` | — | Comma separated; a browser origin not listed is refused. Every environment must list its deployed web-app and backoffice origins |
 | `RATE_LIMIT_REQUESTS` / `_WINDOW` | `300` / `1m` | The global allowance |
 | `TRUST_PROXY_HEADERS` | `false` | Only enable behind a load balancer that sets `X-Forwarded-For` |
-| `WS_ALLOW_QUERY_TOKEN` | `true` | Also accept `?access_token=` on the WebSocket while clients move to tickets. Set to `false` to close the transition |
 
 The gateway **validates its configuration at startup and reports every problem
 at once**, so a bad deployment fails immediately with a complete diagnosis

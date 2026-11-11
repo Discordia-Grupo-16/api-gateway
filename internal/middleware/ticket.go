@@ -62,16 +62,14 @@ func IssueTicket(store auth.TicketStore) http.Handler {
 // ?ticket=, and puts the identity it stood for in the request context, as
 // Authenticate does for a JWT.
 //
-// legacy, when non-nil, handles a handshake that carries no ticket. It is the
-// Authenticate chain that still accepts ?access_token=, kept while
-// WS_ALLOW_QUERY_TOKEN is on so no client loses its socket during the move to
-// tickets. With nil, a handshake without a ticket is refused.
+// A handshake without a ticket is refused: the access token in the URL is no
+// longer accepted (SCRUM-150, ADR-0008), so no URL carries a credential.
 //
 // The ticket is consumed before anything else is checked, so a replay fails
 // even when the session turned out to be revoked.
-func RedeemTicket(store auth.TicketStore, checker auth.RevocationChecker, legacy func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+func RedeemTicket(store auth.TicketStore, checker auth.RevocationChecker) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		redeem := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			identity, err := store.Redeem(r.Context(), r.URL.Query().Get(auth.QueryTicketParam))
 			if errors.Is(err, auth.ErrTicketInvalid) {
 				unauthorized(w, r, "invalid_token", err)
@@ -97,18 +95,6 @@ func RedeemTicket(store auth.TicketStore, checker auth.RevocationChecker, legacy
 				claims.Roles = []string{identity.Role}
 			}
 			next.ServeHTTP(w, r.WithContext(auth.WithClaims(r.Context(), claims)))
-		})
-
-		if legacy == nil {
-			return redeem
-		}
-		fallback := legacy(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Has(auth.QueryTicketParam) {
-				redeem.ServeHTTP(w, r)
-				return
-			}
-			fallback.ServeHTTP(w, r)
 		})
 	}
 }
