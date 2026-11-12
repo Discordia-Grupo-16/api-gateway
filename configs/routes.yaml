@@ -39,15 +39,6 @@ routes:
       requests: 5
       window: 1m
 
-  - path: /api/v1/auth/login
-    methods: [POST]
-    service: identity
-    auth: public
-    strip_prefix: /api/v1
-    rate_limit:
-      requests: 5
-      window: 1m
-
   - path: /api/v1/sessions
     methods: [POST, DELETE]
     service: identity
@@ -59,15 +50,6 @@ routes:
 
   # Session refresh is a non-functional requirement, not a user story: a client
   # renews its token without asking the user to log in again.
-  - path: /api/v1/auth/refresh
-    methods: [POST]
-    service: identity
-    auth: public
-    strip_prefix: /api/v1
-    rate_limit:
-      requests: 20
-      window: 1m
-
   - path: /api/v1/sessions/refresh
     methods: [POST]
     service: identity
@@ -77,8 +59,38 @@ routes:
       requests: 20
       window: 1m
 
-  # TODO(CP2): password recovery (story 3) belongs here. The assignment
-  # requires the same per-IP and per-account limiting as login.
+  # --- Password recovery (SCRUM-20) ----------------------------------------
+  # Public: the person asking has no session. This is the per-IP limit; identity
+  # adds the per-account one (3 emails an hour) and answers the same 202 past it,
+  # so neither limit reveals which emails are registered. Requesting is far
+  # tighter than check/confirm, which a person legitimately repeats while
+  # typing a new password.
+  - path: /api/v1/password-resets
+    methods: [POST]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 5
+      window: 15m
+
+  - path: /api/v1/password-resets/check
+    methods: [POST]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 10
+      window: 1m
+
+  - path: /api/v1/password-resets/confirm
+    methods: [POST]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 10
+      window: 1m
 
   # --- Profile: view and edit (stories 4 and 5) ----------------------------
   - path: /api/v1/users/me
@@ -230,6 +242,18 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Edit and delete a message (SCRUM-44, SCRUM-45) ----------------------
+  # chat owns the message and authorises the caller (author, or
+  # MANAGE_MESSAGES for DELETE) against its projection. Sending stays on the
+  # WebSocket; only these two go over HTTP. A path with a trailing id is a
+  # distinct literal from the history route above, so GET .../messages is
+  # unaffected.
+  - path: /api/v1/channels/{channelId}/messages/{messageId}
+    methods: [PATCH, DELETE]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Unread and read state (SCRUM-75, SCRUM-76) --------------------------
   # chat owns the read state. The two /users/me/* paths go to chat and not to
   # identity, which owns the bare /api/v1/users/me: they are longer literals,
@@ -306,5 +330,13 @@ routes:
   - path: /api/v1/admin/users/{userId}/suspension
     methods: [POST, DELETE]
     service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  # Staff only (SCRUM-83 list servers). community checks the role
+  # from X-User-Role
+  - path: /api/v1/admin/servers
+    methods: [ GET ]
+    service: community
     auth: required
     strip_prefix: /api/v1
