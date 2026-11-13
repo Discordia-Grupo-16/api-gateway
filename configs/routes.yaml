@@ -287,7 +287,32 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  - path: /api/v1/servers/{serverId}/channels/reorder
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   - path: /api/v1/servers/{serverId}/channels/{channelId}
+    methods: [PATCH, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Categories: create, rename, delete, reorder (SCRUM-39 and SCRUM-40) -
+  - path: /api/v1/servers/{serverId}/categories/
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/categories/reorder
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/categories/{categoryId}
     methods: [PATCH, DELETE]
     service: community
     auth: required
