@@ -284,3 +284,11 @@ routes:
     service: community
     auth: required
     strip_prefix: /api/v1
+
+  # Staff only (SCRUM-85 suspend servers). community checks the role
+  # from X-User-Role
+  - path: /api/v1/admin/servers/{serverId}/suspension
+    methods: [ POST, DELETE ]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
