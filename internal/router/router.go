@@ -35,7 +35,11 @@ type Dependencies struct {
 	Routes   config.RouteTable
 	Verifier auth.Verifier
 	Checker  auth.RevocationChecker
-	Logger   zerolog.Logger
+	// Tickets issues and redeems the one-use WebSocket tickets. It is required
+	// only when the route table declares a ticket route or the ws-ticket
+	// handler.
+	Tickets auth.TicketStore
+	Logger  zerolog.Logger
 }
 
 // Gateway is the assembled HTTP handler plus the resources it owns.
@@ -140,13 +144,23 @@ func (g *Gateway) mount(api chi.Router, deps Dependencies) error {
 	}
 
 	for _, route := range deps.Routes.Routes {
-		service, known := deps.Routes.Services[route.Service]
-		if !known || service.Target == nil {
-			return fmt.Errorf("router: route %s points at unresolved service %q", route.Path, route.Service)
+		if (route.UsesTicket() || route.Handler != "") && deps.Tickets == nil {
+			return fmt.Errorf("router: route %s needs a ticket store", route.Path)
 		}
 
-		options.Breaker = g.breakers[route.Service]
-		handler := proxy.New(route, service.Target, options)
+		var handler http.Handler
+		if route.Handler != "" {
+			// Answered by the gateway itself, so there is no upstream to proxy.
+			handler = middleware.IssueTicket(deps.Tickets)
+		} else {
+			service, known := deps.Routes.Services[route.Service]
+			if !known || service.Target == nil {
+				return fmt.Errorf("router: route %s points at unresolved service %q", route.Path, route.Service)
+			}
+
+			options.Breaker = g.breakers[route.Service]
+			handler = proxy.New(route, service.Target, options)
+		}
 		chain := api.With(g.routeMiddleware(route, deps)...)
 
 		for _, method := range route.NormalizedMethods() {
@@ -172,7 +186,16 @@ func (g *Gateway) mount(api chi.Router, deps Dependencies) error {
 func (g *Gateway) routeMiddleware(route config.Route, deps Dependencies) []func(http.Handler) http.Handler {
 	var chain []func(http.Handler) http.Handler
 
-	if route.RequiresAuth() {
+	switch {
+	case route.UsesTicket():
+		// While WS_ALLOW_QUERY_TOKEN is on, a handshake without a ticket falls
+		// back to the JWT in the query string.
+		var legacy func(http.Handler) http.Handler
+		if deps.Config.WSAllowQueryToken {
+			legacy = middleware.Authenticate(deps.Verifier, middleware.TokenFromHeaderOrQuery, deps.Checker)
+		}
+		chain = append(chain, middleware.RedeemTicket(deps.Tickets, deps.Checker, legacy))
+	case route.RequiresAuth():
 		source := middleware.TokenFromHeader
 		if route.WebSocket {
 			source = middleware.TokenFromHeaderOrQuery

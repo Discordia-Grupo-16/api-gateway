@@ -116,11 +116,15 @@ func run() error {
 	checker := auth.NewRedisChecker(cfg.Redis)
 	defer checker.Close()
 
+	tickets := auth.NewRedisTicketStore(cfg.Redis)
+	defer tickets.Close()
+
 	gateway, err := router.New(router.Dependencies{
 		Config:   cfg,
 		Routes:   routes,
 		Verifier: verifier,
 		Checker:  checker,
+		Tickets:  tickets,
 		Logger:   logger,
 	})
 	if err != nil {

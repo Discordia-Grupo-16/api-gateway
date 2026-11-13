@@ -40,6 +40,12 @@ type Config struct {
 	// X-Forwarded-For. Only enable it when a trusted load balancer sets it.
 	TrustProxyHeaders bool
 
+	// WSAllowQueryToken keeps accepting ?access_token= on the WebSocket during
+	// the move to one-use tickets, so no client is left without a socket
+	// between the gateway release and the client releases. Turn it off once
+	// every client asks for a ticket (ADR-0008).
+	WSAllowQueryToken bool
+
 	JWT       JWT
 	CORS      CORS
 	Redis     Redis
@@ -132,6 +138,7 @@ func Load() (Config, error) {
 			Burst:    number("RATE_LIMIT_BURST", 0),
 		},
 		TrustProxyHeaders: boolean("TRUST_PROXY_HEADERS", false),
+		WSAllowQueryToken: boolean("WS_ALLOW_QUERY_TOKEN", true),
 	}
 
 	return cfg, cfg.validate()

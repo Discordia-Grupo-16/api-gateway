@@ -12,7 +12,10 @@
 #   path          chi pattern exposed by the gateway
 #   methods       allowed verbs; omit to allow GET/POST/PUT/PATCH/DELETE
 #   service       key of the upstream declared under `services`
-#   auth          `public` (no token) or `required` (valid JWT)
+#   handler       built-in handler answered by the gateway itself, instead of
+#                 `service` (only `ws-ticket`)
+#   auth          `public` (no token), `required` (valid JWT) or `ticket`
+#                 (one-use WebSocket ticket)
 #   strip_prefix  removed before forwarding, so upstreams ignore the public prefix
 #   websocket     true for connections upgraded instead of proxied as plain HTTP
 #   rate_limit    per-route allowance, tighter than the global one
@@ -389,12 +392,29 @@ routes:
   # One socket per user, not per channel: chat multiplexes every channel of
   # the user's servers over it and each frame carries its channelId
   # (chat's openapi.yaml, GET /api/v1/ws).
+  #
+  # The handshake carries a one-use ticket (?ticket=), not the access token, so
+  # no URL holds a credential (SCRUM-150, ADR-0008). While WS_ALLOW_QUERY_TOKEN
+  # is on, the old ?access_token= is still accepted.
   - path: /api/v1/ws
     methods: [GET]
     service: chat
-    auth: required
+    auth: ticket
     strip_prefix: /api/v1
     websocket: true
+
+  # Answered by the gateway itself: it checks the JWT and hands out a ticket
+  # that is valid for 30 seconds and can be redeemed once. Clients ask for a
+  # fresh one on every connection attempt, so the allowance leaves room for
+  # reconnect storms.
+  - path: /api/v1/ws-ticket
+    methods: [POST]
+    handler: ws-ticket
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 30
+      window: 1m
 
   # --- Backoffice: user administration (SCRUM-85) -------------------------
   # Staff only. The gateway only requires a valid token; identity checks the
