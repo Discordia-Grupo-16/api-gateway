@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 )
@@ -113,6 +114,26 @@ func TestLoadRouteTableRejectsInvalidTables(t *testing.T) {
 			want:  "rate_limit.window",
 		},
 		{
+			name:  "ticket auth outside a websocket route",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    service: identity\n    auth: ticket\n",
+			want:  "websocket",
+		},
+		{
+			name:  "unknown built-in handler",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    handler: nope\n    auth: required\n",
+			want:  "unknown handler",
+		},
+		{
+			name:  "handler together with a service",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    handler: ws-ticket\n    service: identity\n    auth: required\n",
+			want:  "takes no service",
+		},
+		{
+			name:  "handler on a public route",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    handler: ws-ticket\n    auth: public\n",
+			want:  "needs auth",
+		},
+		{
 			name:  "no routes",
 			table: "services:\n  identity:\n    url: http://identity:8000\nroutes: []\n",
 			want:  "no routes declared",
@@ -202,6 +223,168 @@ func TestShippedRouteTableCoversTheRoleAndMemberEndpoints(t *testing.T) {
 			if !declared[method] {
 				t.Errorf("%s %s is not declared, want it routed to community", method, path)
 			}
+		}
+	}
+}
+
+func TestShippedRouteTableDeclaresTheWebSocketTicketFlow(t *testing.T) {
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	byPath := make(map[string]config.Route, len(table.Routes))
+	for _, route := range table.Routes {
+		byPath[route.Path] = route
+	}
+
+	socket := byPath["/api/v1/ws"]
+	if !socket.UsesTicket() || !socket.WebSocket {
+		t.Errorf("/api/v1/ws = auth %q websocket %v, want a ticket websocket route", socket.Auth, socket.WebSocket)
+	}
+
+	ticket, ok := byPath["/api/v1/ws-ticket"]
+	if !ok {
+		t.Fatal("/api/v1/ws-ticket is not declared: clients could not get a ticket")
+	}
+	if ticket.Handler != config.HandlerWSTicket || !ticket.RequiresAuth() {
+		t.Errorf("/api/v1/ws-ticket = handler %q auth %q, want the ws-ticket handler behind a token", ticket.Handler, ticket.Auth)
+	}
+	if ticket.RateLimit == nil || ticket.RateLimit.Requests != 30 {
+		t.Errorf("/api/v1/ws-ticket rate limit = %+v, want 30 a minute", ticket.RateLimit)
+	}
+}
+
+func TestShippedRouteTableRoutesPasswordRecoveryPubliclyWithTightLimits(t *testing.T) {
+	// Recovery is requested by someone with no session, so these routes are
+	// public, and that is exactly why they carry the per-IP limit the assignment
+	// asks for. A route that went missing or lost its limit would pass every
+	// other test: the upstream is never reached and nothing else reads this file.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	wanted := map[string]struct {
+		requests int
+		window   time.Duration
+	}{
+		"/api/v1/password-resets":         {5, 15 * time.Minute},
+		"/api/v1/password-resets/check":   {10, time.Minute},
+		"/api/v1/password-resets/confirm": {10, time.Minute},
+	}
+	found := make(map[string]bool, len(wanted))
+	for _, route := range table.Routes {
+		want, ok := wanted[route.Path]
+		if !ok {
+			continue
+		}
+		found[route.Path] = true
+		if route.Service != "identity" || route.RequiresAuth() {
+			t.Errorf("%s = service %q, requires auth %v, want identity and public", route.Path, route.Service, route.RequiresAuth())
+		}
+		if len(route.Methods) != 1 || route.Methods[0] != "POST" {
+			t.Errorf("%s methods = %v, want only POST", route.Path, route.Methods)
+		}
+		if route.RateLimit == nil {
+			t.Errorf("%s has no rate_limit: a public recovery endpoint must be throttled per IP", route.Path)
+			continue
+		}
+		if route.RateLimit.Requests != want.requests || route.RateLimit.WindowDuration() != want.window {
+			t.Errorf("%s rate limit = %d per %v, want %d per %v",
+				route.Path, route.RateLimit.Requests, route.RateLimit.WindowDuration(), want.requests, want.window)
+		}
+	}
+	for path := range wanted {
+		if !found[path] {
+			t.Errorf("%s is not declared: password recovery would answer 404 at the gateway", path)
+		}
+	}
+}
+
+func TestShippedRouteTableRoutesTwoFactorWithTheRightAuthAndLimits(t *testing.T) {
+	// /sessions/mfa is the second step of a login, so it is public (the caller has
+	// only the mfaToken) and throttled per IP. The /users/me/mfa/* routes need a
+	// session, and the three that check a typed secret carry their own limit. A
+	// route that went missing, turned public or lost its limit would pass every
+	// other test: the upstream is never reached.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	type want struct {
+		public   bool
+		requests int // 0 means no per-route limit
+		window   time.Duration
+	}
+	wanted := map[string]want{
+		"/api/v1/sessions/mfa":                {true, 5, time.Minute},
+		"/api/v1/users/me/mfa/setup":          {false, 0, 0},
+		"/api/v1/users/me/mfa/enable":         {false, 5, time.Minute},
+		"/api/v1/users/me/mfa/recovery-codes": {false, 5, time.Minute},
+		"/api/v1/users/me/mfa/disable":        {false, 5, time.Minute},
+	}
+	found := make(map[string]bool, len(wanted))
+	for _, route := range table.Routes {
+		w, ok := wanted[route.Path]
+		if !ok {
+			continue
+		}
+		found[route.Path] = true
+		if route.Service != "identity" || route.RequiresAuth() == w.public {
+			t.Errorf("%s = service %q, requires auth %v, want identity and public=%v", route.Path, route.Service, route.RequiresAuth(), w.public)
+		}
+		if len(route.Methods) != 1 || route.Methods[0] != "POST" {
+			t.Errorf("%s methods = %v, want only POST", route.Path, route.Methods)
+		}
+		if w.requests == 0 {
+			continue
+		}
+		if route.RateLimit == nil {
+			t.Errorf("%s has no rate_limit: it checks a secret the caller types, so it must be throttled per IP", route.Path)
+			continue
+		}
+		if route.RateLimit.Requests != w.requests || route.RateLimit.WindowDuration() != w.window {
+			t.Errorf("%s rate limit = %d per %v, want %d per %v",
+				route.Path, route.RateLimit.Requests, route.RateLimit.WindowDuration(), w.requests, w.window)
+		}
+	}
+	for path := range wanted {
+		if !found[path] {
+			t.Errorf("%s is not declared: two-factor authentication would answer 404 at the gateway", path)
+		}
+	}
+}
+
+func TestShippedRouteTableHasNoDeadAuthRoutes(t *testing.T) {
+	// identity serves login and refresh at /sessions and /sessions/refresh. The
+	// /auth/* paths pointed at endpoints it does not have, so they only ever
+	// produced a 404 from the upstream, on a public route with its own allowance.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	for _, route := range table.Routes {
+		if strings.HasPrefix(route.Path, "/api/v1/auth/") {
+			t.Errorf("%s is declared, but identity has no such endpoint", route.Path)
 		}
 	}
 }

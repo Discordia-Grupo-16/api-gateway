@@ -47,10 +47,12 @@ type upstreamCall struct {
 	path          string
 	query         string
 	userID        string
+	authorization string
 	role          string
 	legacyRoles   string
 	requestID     string
 	correlationID string
+	body          string
 }
 
 // newUpstream starts a fake service that records the last call it received.
@@ -61,12 +63,15 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 	var last upstreamCall
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		last = upstreamCall{
+			body:          string(body),
 			method:        r.Method,
 			path:          r.URL.Path,
 			query:         r.URL.RawQuery,
 			userID:        r.Header.Get(auth.HeaderUserID),
+			authorization: r.Header.Get("Authorization"),
 			role:          r.Header.Get(auth.HeaderUserRole),
 			legacyRoles:   r.Header.Get("X-User-Roles"),
 			requestID:     r.Header.Get(observability.RequestIDHeader),
@@ -152,6 +157,8 @@ type testGatewayOptions struct {
 	rateLimit config.RateLimit
 	routes    []config.Route
 	checker   auth.RevocationChecker
+	// tickets defaults to a working in-memory store.
+	tickets auth.TicketStore
 }
 
 // newGateway assembles a gateway in front of one fake upstream service.
@@ -176,8 +183,14 @@ func newGateway(t *testing.T, upstream *httptest.Server, opts testGatewayOptions
 		t.Fatalf("building the verifier: %v", err)
 	}
 
+	tickets := opts.tickets
+	if tickets == nil {
+		tickets = newFakeTickets()
+	}
+
 	gateway, err := router.New(router.Dependencies{
-		Config: cfg,
+		Tickets: tickets,
+		Config:  cfg,
 		Routes: config.RouteTable{
 			Services: map[string]*config.Service{"identity": {URL: upstream.URL, Target: target}},
 			Routes:   opts.routes,
@@ -376,29 +389,22 @@ func TestExpiredTokenIsRejected(t *testing.T) {
 	assertProblem(t, recorder.Result(), http.StatusUnauthorized)
 }
 
-func TestWebSocketRouteAcceptsTokenFromQuery(t *testing.T) {
+func TestWebSocketHandshakeWithATicketReachesTheUpstream(t *testing.T) {
 	upstream, lastCall := newUpstream(t, http.StatusOK)
-	route := config.Route{
-		Path:        "/api/v1/ws",
-		Methods:     []string{"GET"},
-		Service:     "identity",
-		Auth:        config.AuthRequired,
-		StripPrefix: "/api/v1",
-		WebSocket:   true,
-	}
-	gateway := newGateway(t, upstream, testGatewayOptions{routes: []config.Route{route}})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: wsRoutes()})
 
-	target := "/api/v1/ws?" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
+	ticket := issueTicket(t, gateway, signedToken(t, "user-42", time.Hour))
+	target := "/api/v1/ws?" + auth.QueryTicketParam + "=" + ticket
 	recorder := httptest.NewRecorder()
 	gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
 
 	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: the browser WebSocket API cannot send an Authorization header", recorder.Code)
+		t.Fatalf("status = %d, want 200: the browser WebSocket API cannot send an Authorization header, so the ticket is the way in", recorder.Code)
 	}
 
 	call := lastCall()
-	if strings.Contains(call.query, auth.QueryTokenParam) {
-		t.Errorf("upstream query = %q: the access token must not be forwarded", call.query)
+	if strings.Contains(call.query, auth.QueryTicketParam) {
+		t.Errorf("upstream query = %q: the ticket must not be forwarded", call.query)
 	}
 	if call.userID != "user-42" {
 		t.Errorf("upstream X-User-Id = %q, want %q", call.userID, "user-42")

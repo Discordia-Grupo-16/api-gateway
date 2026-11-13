@@ -119,8 +119,11 @@ func (h *Handler) rewrite(request *httputil.ProxyRequest) {
 	// The WebSocket token travelled in the query string because the browser
 	// cannot set headers there. It is removed before forwarding so it never
 	// reaches an upstream access log.
-	if query := outbound.URL.Query(); query.Has(auth.QueryTokenParam) {
+	// The one-use ticket gets the same treatment: it is spent by now, but there
+	// is no reason for it to show up in an upstream log either.
+	if query := outbound.URL.Query(); query.Has(auth.QueryTokenParam) || query.Has(auth.QueryTicketParam) {
 		query.Del(auth.QueryTokenParam)
+		query.Del(auth.QueryTicketParam)
 		outbound.URL.RawQuery = query.Encode()
 	}
 
