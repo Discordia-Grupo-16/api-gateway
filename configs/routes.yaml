@@ -59,6 +59,18 @@ routes:
       requests: 20
       window: 1m
 
+  # Second step of the login for accounts with 2FA (SCRUM-23). Public: the caller
+  # holds only the mfaToken from POST /sessions, not a JWT. identity limits the
+  # attempts per token (5); this is the per-IP limit on top of it.
+  - path: /api/v1/sessions/mfa
+    methods: [POST]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 5
+      window: 1m
+
   # --- Password recovery (SCRUM-20) ----------------------------------------
   # Public: the person asking has no session. This is the per-IP limit; identity
   # adds the per-account one (3 emails an hour) and answers the same 202 past it,
@@ -90,6 +102,43 @@ routes:
     strip_prefix: /api/v1
     rate_limit:
       requests: 10
+      window: 1m
+
+  # --- Two-factor authentication (SCRUM-23) -------------------------------
+  # All require a session. `enable`, `recovery-codes` and `disable` check a
+  # secret the caller types (a TOTP code or the password), so each gets its own
+  # tight per-IP allowance; `disable` is also counted per account in identity.
+  - path: /api/v1/users/me/mfa/setup
+    methods: [POST]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/mfa/enable
+    methods: [POST]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 5
+      window: 1m
+
+  - path: /api/v1/users/me/mfa/recovery-codes
+    methods: [POST]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 5
+      window: 1m
+
+  - path: /api/v1/users/me/mfa/disable
+    methods: [POST]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 5
       window: 1m
 
   # --- Profile: view and edit (stories 4 and 5) ----------------------------
