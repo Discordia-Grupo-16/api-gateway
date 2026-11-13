@@ -283,49 +283,28 @@ func TestWSTicketIssuingReportsAnUnavailableStore(t *testing.T) {
 	assertProblem(t, recorder.Result(), http.StatusServiceUnavailable)
 }
 
-// The transition: while WS_ALLOW_QUERY_TOKEN is on, a client that has not been
-// updated yet keeps its socket.
-func TestWSHandshakeAcceptsTheLegacyTokenWhileTheTransitionIsOpen(t *testing.T) {
-	upstream, lastCall := newUpstream(t, http.StatusOK)
-	gateway := newGateway(t, upstream, testGatewayOptions{routes: wsRoutes(), allowQueryToken: true})
-
-	recorder := openSocket(gateway, auth.QueryTokenParam+"="+signedToken(t, "user-42", time.Hour))
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: old clients must not lose the socket mid-transition", recorder.Code)
-	}
-	if call := lastCall(); call.userID != "user-42" || strings.Contains(call.query, auth.QueryTokenParam) {
-		t.Errorf("upstream saw user %q and query %q, want user-42 and no access token", call.userID, call.query)
-	}
-}
-
-func TestWSHandshakeRefusesTheLegacyTokenOnceTheTransitionIsClosed(t *testing.T) {
+// ADR-0008: no URL carries a credential. An access token in the query string
+// opens nothing, with or without a ticket next to it.
+func TestWSHandshakeRefusesTheAccessTokenInTheURL(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway := newGateway(t, upstream, testGatewayOptions{routes: wsRoutes(), allowQueryToken: false})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: wsRoutes()})
+	token := signedToken(t, "user-42", time.Hour)
 
-	recorder := openSocket(gateway, auth.QueryTokenParam+"="+signedToken(t, "user-42", time.Hour))
-
-	assertProblem(t, recorder.Result(), http.StatusUnauthorized)
-}
-
-// A request that carries a ticket is judged by the ticket alone: a valid
-// access token next to a bad ticket must not rescue it.
-func TestWSBadTicketIsNotRescuedByTheLegacyToken(t *testing.T) {
-	upstream, _ := newUpstream(t, http.StatusOK)
-	gateway := newGateway(t, upstream, testGatewayOptions{routes: wsRoutes(), allowQueryToken: true})
-
-	query := auth.QueryTicketParam + "=made-up&" + auth.QueryTokenParam + "=" + signedToken(t, "user-42", time.Hour)
-
-	assertProblem(t, openSocket(gateway, query).Result(), http.StatusUnauthorized)
+	for name, query := range map[string]string{
+		"on its own":               auth.QueryTokenParam + "=" + token,
+		"next to a made-up ticket": auth.QueryTicketParam + "=made-up&" + auth.QueryTokenParam + "=" + token,
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertProblem(t, openSocket(gateway, query).Result(), http.StatusUnauthorized)
+		})
+	}
 }
 
 func TestWSHandshakeWithoutCredentialsIsRefused(t *testing.T) {
 	upstream, _ := newUpstream(t, http.StatusOK)
-	for _, allow := range []bool{true, false} {
-		gateway := newGateway(t, upstream, testGatewayOptions{routes: wsRoutes(), allowQueryToken: allow})
+	gateway := newGateway(t, upstream, testGatewayOptions{routes: wsRoutes()})
 
-		assertProblem(t, openSocket(gateway, "").Result(), http.StatusUnauthorized)
-	}
+	assertProblem(t, openSocket(gateway, "").Result(), http.StatusUnauthorized)
 }
 
 func TestWSTicketRoutesNeedATicketStore(t *testing.T) {
@@ -360,8 +339,7 @@ func TestShippedRoutesPutTheSocketBehindATicket(t *testing.T) {
 	shipped.gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/ws", nil))
 	assertProblem(t, recorder.Result(), http.StatusUnauthorized)
 
-	// An access token in the URL is not enough once the transition is closed
-	// (the test config leaves WS_ALLOW_QUERY_TOKEN off).
+	// An access token in the URL is not enough: the socket takes a ticket only.
 	recorder = httptest.NewRecorder()
 	shipped.gateway.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet,
 		"/api/v1/ws?"+auth.QueryTokenParam+"="+signedToken(t, "user-42", time.Hour), nil))

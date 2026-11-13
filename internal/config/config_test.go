@@ -42,9 +42,6 @@ func TestLoadAppliesDocumentedDefaults(t *testing.T) {
 	if cfg.TrustProxyHeaders {
 		t.Error("TRUST_PROXY_HEADERS must default to false: trusting it while directly exposed is unsafe")
 	}
-	if !cfg.WSAllowQueryToken {
-		t.Error("WS_ALLOW_QUERY_TOKEN must default to true: the transition keeps old clients connected until it is closed")
-	}
 	if cfg.IsProduction() {
 		t.Error("IsProduction() = true for the development default")
 	}

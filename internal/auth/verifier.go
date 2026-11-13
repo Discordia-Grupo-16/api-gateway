@@ -10,8 +10,10 @@ import (
 	"github.com/Discordia-Grupo-16/api-gateway/internal/config"
 )
 
-// QueryTokenParam carries the access token on WebSocket routes, where the
-// browser API cannot set an Authorization header.
+// QueryTokenParam is the query parameter the WebSocket used to carry the access
+// token in. It no longer authenticates anything (SCRUM-150, ADR-0008): the
+// handshake takes a one-use ticket. The proxy still strips it, so a client that
+// has not been updated cannot leak a token into an upstream log.
 const QueryTokenParam = "access_token"
 
 // Errors returned by a Verifier. Callers match on these instead of inspecting
