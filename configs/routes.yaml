@@ -184,7 +184,7 @@ routes:
     strip_prefix: /api/v1
 
   - path: /api/v1/servers/{serverId}
-    methods: [GET, DELETE]
+    methods: [GET, DELETE, PATCH]
     service: community
     auth: required
     strip_prefix: /api/v1
