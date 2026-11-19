@@ -337,6 +337,14 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # SCRUM-65: the fixed segment resolves before {roleId}. If-Match and ETag
+  # pass through untouched.
+  - path: /api/v1/servers/{serverId}/roles/order
+    methods: [PUT]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   - path: /api/v1/servers/{serverId}/roles/{roleId}
     methods: [PATCH, DELETE]
     service: community
