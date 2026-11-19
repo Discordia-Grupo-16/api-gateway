@@ -9,20 +9,6 @@ import (
 	"github.com/Discordia-Grupo-16/api-gateway/internal/problem"
 )
 
-// TokenSource says where a route is allowed to carry its access token.
-type TokenSource int
-
-const (
-	// TokenFromHeader only accepts an "Authorization: Bearer" header. This is
-	// the default for every REST route.
-	TokenFromHeader TokenSource = iota
-	// TokenFromHeaderOrQuery additionally accepts ?access_token=, which is the
-	// only option for WebSocket routes: the browser WebSocket API cannot set
-	// request headers. The access log never records the query string, so the
-	// token does not leak there.
-	TokenFromHeaderOrQuery
-)
-
 // StripIdentityHeaders removes the identity headers from every incoming
 // request, on public and protected routes alike.
 //
@@ -45,10 +31,10 @@ func StripIdentityHeaders(next http.Handler) http.Handler {
 // When checker is non-nil, verified tokens are also checked against the
 // revocation blacklist. A Redis failure is treated as fail-open:
 // the request proceeds and a warning is logged.
-func Authenticate(verifier auth.Verifier, source TokenSource, checker auth.RevocationChecker) func(http.Handler) http.Handler {
+func Authenticate(verifier auth.Verifier, checker auth.RevocationChecker) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token, err := extractToken(r, source)
+			token, err := auth.BearerToken(r)
 			if err != nil {
 				unauthorized(w, r, "invalid_request", err)
 				return
@@ -60,17 +46,8 @@ func Authenticate(verifier auth.Verifier, source TokenSource, checker auth.Revoc
 				return
 			}
 
-			if checker != nil && claims.ID != "" {
-				revoked, rErr := checker.IsRevoked(r.Context(), claims.ID)
-				if rErr != nil {
-					logger := observability.Logger(r.Context())
-					logger.Warn().Err(rErr).
-						Str("jti", claims.ID).
-						Msg("revocation check failed, proceeding (fail open)")
-				} else if revoked {
-					unauthorized(w, r, "invalid_token", errors.New("token has been revoked"))
-					return
-				}
+			if revoked(w, r, checker, claims.ID) {
+				return
 			}
 
 			next.ServeHTTP(w, r.WithContext(auth.WithClaims(r.Context(), claims)))
@@ -78,19 +55,27 @@ func Authenticate(verifier auth.Verifier, source TokenSource, checker auth.Revoc
 	}
 }
 
-// extractToken reads the token from the sources the route allows.
-func extractToken(r *http.Request, source TokenSource) (string, error) {
-	token, err := auth.BearerToken(r)
-	if err == nil {
-		return token, nil
+// revoked answers 401 and reports true when the token's jti is blacklisted.
+//
+// A Redis failure is fail-open: the status is unknown, so the request goes on
+// and the outage is logged. A blank jti is never checked.
+func revoked(w http.ResponseWriter, r *http.Request, checker auth.RevocationChecker, jti string) bool {
+	if checker == nil || jti == "" {
+		return false
 	}
 
-	if source == TokenFromHeaderOrQuery && errors.Is(err, auth.ErrMissingToken) {
-		if queryToken := r.URL.Query().Get(auth.QueryTokenParam); queryToken != "" {
-			return queryToken, nil
-		}
+	isRevoked, err := checker.IsRevoked(r.Context(), jti)
+	if err != nil {
+		logger := observability.Logger(r.Context())
+		logger.Warn().Err(err).
+			Str("jti", jti).
+			Msg("revocation check failed, proceeding (fail open)")
+		return false
 	}
-	return "", err
+	if isRevoked {
+		unauthorized(w, r, "invalid_token", errors.New("token has been revoked"))
+	}
+	return isRevoked
 }
 
 // unauthorized logs why the request was refused and answers with RFC 7807.

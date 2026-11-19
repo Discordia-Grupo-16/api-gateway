@@ -12,7 +12,10 @@
 #   path          chi pattern exposed by the gateway
 #   methods       allowed verbs; omit to allow GET/POST/PUT/PATCH/DELETE
 #   service       key of the upstream declared under `services`
-#   auth          `public` (no token) or `required` (valid JWT)
+#   handler       built-in handler answered by the gateway itself, instead of
+#                 `service` (only `ws-ticket`)
+#   auth          `public` (no token), `required` (valid JWT) or `ticket`
+#                 (one-use WebSocket ticket)
 #   strip_prefix  removed before forwarding, so upstreams ignore the public prefix
 #   websocket     true for connections upgraded instead of proxied as plain HTTP
 #   rate_limit    per-route allowance, tighter than the global one
@@ -193,7 +196,7 @@ routes:
     strip_prefix: /api/v1
 
   - path: /api/v1/servers/{serverId}
-    methods: [GET, DELETE]
+    methods: [GET, DELETE, PATCH]
     service: community
     auth: required
     strip_prefix: /api/v1
@@ -205,6 +208,37 @@ routes:
     strip_prefix: /api/v1
 
   - path: /api/v1/servers/{serverId}/members/
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Ownership transfer (SCRUM-35) ---------------------------------------
+  # The owner proposes, cancels and reads the last transfer of the server; the
+  # recipient accepts or rejects it. Every action is on the single pending
+  # transfer of the server, so there is no transfer id in the path.
+  - path: /api/v1/servers/{serverId}/ownership-transfer
+    methods: [GET, POST, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/ownership-transfer/acceptance
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/ownership-transfer/rejection
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # The transfers waiting for the caller's answer belong to community. Like the
+  # read-state paths, it is a longer literal than /users/me and /users/{userId},
+  # so it never falls into identity's routes.
+  - path: /api/v1/users/me/ownership-transfers
     methods: [GET]
     service: community
     auth: required
@@ -265,7 +299,32 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  - path: /api/v1/servers/{serverId}/channels/reorder
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   - path: /api/v1/servers/{serverId}/channels/{channelId}
+    methods: [PATCH, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Categories: create, rename, delete, reorder (SCRUM-39 and SCRUM-40) -
+  - path: /api/v1/servers/{serverId}/categories/
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/categories/reorder
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/categories/{categoryId}
     methods: [PATCH, DELETE]
     service: community
     auth: required
@@ -279,7 +338,7 @@ routes:
     strip_prefix: /api/v1
 
   - path: /api/v1/servers/{serverId}/roles/{roleId}
-    methods: [PATCH]
+    methods: [PATCH, DELETE]
     service: community
     auth: required
     strip_prefix: /api/v1
@@ -303,6 +362,40 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Edit and delete a message (SCRUM-44, SCRUM-45) ----------------------
+  # chat owns the message and authorises the caller (author, or
+  # MANAGE_MESSAGES for DELETE) against its projection. Sending stays on the
+  # WebSocket; only these two go over HTTP. A path with a trailing id is a
+  # distinct literal from the history route above, so GET .../messages is
+  # unaffected.
+  - path: /api/v1/channels/{channelId}/messages/{messageId}
+    methods: [PATCH, DELETE]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Unread and read state (SCRUM-75, SCRUM-76) --------------------------
+  # chat owns the read state. The two /users/me/* paths go to chat and not to
+  # identity, which owns the bare /api/v1/users/me: they are longer literals,
+  # so they never fall into /users/me or /users/{userId}.
+  - path: /api/v1/users/me/unread
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/read-all
+    methods: [PUT]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/channels/{channelId}/read
+    methods: [PUT]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Voice channel (SCRUM-51) --------------------------------------------
   # chat authorises the caller against its projection and signs a short-lived
   # LiveKit token; the audio never goes through the gateway (ADR-0005).
@@ -315,15 +408,50 @@ routes:
       requests: 30
       window: 1m
 
-  # One socket per user, not per channel: chat multiplexes every channel of
-  # the user's servers over it and each frame carries its channelId
-  # (chat's openapi.yaml, GET /api/v1/ws).
-  - path: /api/v1/ws
+  # --- Voice participants (SCRUM-54) ---------------------------------------
+  # Called by LiveKit, not by a client. `public` only means the gateway does
+  # not check a JWT: chat authenticates the call with LiveKit's signature,
+  # which travels in Authorization and covers the raw body.
+  # No rate_limit of its own: the global per-IP allowance already throttles it
+  # and runs first, so a route-level number would never be reached.
+  - path: /api/v1/webhooks/livekit
+    methods: [POST]
+    service: chat
+    auth: public
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/voice-participants
     methods: [GET]
     service: chat
     auth: required
     strip_prefix: /api/v1
+
+  # One socket per user, not per channel: chat multiplexes every channel of
+  # the user's servers over it and each frame carries its channelId
+  # (chat's openapi.yaml, GET /api/v1/ws).
+  #
+  # The handshake carries a one-use ticket (?ticket=), not the access token, so
+  # no URL holds a credential (SCRUM-150, ADR-0008). The old ?access_token= is
+  # refused.
+  - path: /api/v1/ws
+    methods: [GET]
+    service: chat
+    auth: ticket
+    strip_prefix: /api/v1
     websocket: true
+
+  # Answered by the gateway itself: it checks the JWT and hands out a ticket
+  # that is valid for 30 seconds and can be redeemed once. Clients ask for a
+  # fresh one on every connection attempt, so the allowance leaves room for
+  # reconnect storms.
+  - path: /api/v1/ws-ticket
+    methods: [POST]
+    handler: ws-ticket
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 30
+      window: 1m
 
   # --- Backoffice: user administration (SCRUM-85) -------------------------
   # Staff only. The gateway only requires a valid token; identity checks the
@@ -339,5 +467,29 @@ routes:
   - path: /api/v1/admin/users/{userId}/suspension
     methods: [POST, DELETE]
     service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  # Staff only (SCRUM-83 list servers). community checks the role
+  # from X-User-Role
+  - path: /api/v1/admin/servers
+    methods: [ GET ]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # Staff only (SCRUM-84 delete servers). community checks the role
+  # from X-User-Role
+  - path: /api/v1/admin/servers/{serverId}
+    methods: [ DELETE ]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # Staff only (SCRUM-85 suspend servers). community checks the role
+  # from X-User-Role
+  - path: /api/v1/admin/servers/{serverId}/suspension
+    methods: [ POST, DELETE ]
+    service: community
     auth: required
     strip_prefix: /api/v1

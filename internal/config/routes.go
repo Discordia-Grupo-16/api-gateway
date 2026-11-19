@@ -17,6 +17,16 @@ const (
 	AuthPublic = "public"
 	// AuthRequired rejects the request with 401 unless it carries a valid token.
 	AuthRequired = "required"
+	// AuthTicket is for WebSocket routes: the handshake must carry a one-use
+	// ticket issued by the ws-ticket handler instead of the access token.
+	AuthTicket = "ticket"
+)
+
+// Supported values for the `handler` field of a route.
+const (
+	// HandlerWSTicket answers POST /ws-ticket inside the gateway: it issues the
+	// one-use ticket a client redeems when it opens the WebSocket.
+	HandlerWSTicket = "ws-ticket"
 )
 
 // RouteTable is the declarative description of what the gateway exposes and
@@ -41,9 +51,13 @@ type Route struct {
 	Path string `yaml:"path"`
 	// Methods restricts the route to these HTTP verbs. Empty means all of them.
 	Methods []string `yaml:"methods"`
-	// Service is the key of the upstream in the Services map.
+	// Service is the key of the upstream in the Services map. Routes answered by
+	// the gateway itself (see Handler) have none.
 	Service string `yaml:"service"`
-	// Auth is either AuthPublic or AuthRequired.
+	// Handler names a built-in gateway handler that answers the route instead of
+	// an upstream. It excludes Service.
+	Handler string `yaml:"handler"`
+	// Auth is AuthPublic, AuthRequired or AuthTicket.
 	Auth string `yaml:"auth"`
 	// StripPrefix is removed from the path before forwarding, so upstreams do
 	// not need to know about the gateway's public prefix.
@@ -80,6 +94,9 @@ func (r RateLimitRule) WindowDuration() time.Duration {
 
 // RequiresAuth reports whether the route is behind JWT verification.
 func (r Route) RequiresAuth() bool { return r.Auth == AuthRequired }
+
+// UsesTicket reports whether the route is opened with a one-use ticket.
+func (r Route) UsesTicket() bool { return r.Auth == AuthTicket }
 
 // LoadRouteTable reads, expands and validates the route table at path.
 //
@@ -130,12 +147,31 @@ func (t RouteTable) resolve() error {
 		if !strings.HasPrefix(route.Path, "/") {
 			return fmt.Errorf("route %d: path %q must start with /", i, route.Path)
 		}
-		if _, exists := t.Services[route.Service]; !exists {
+		if route.Handler != "" {
+			if route.Handler != HandlerWSTicket {
+				return fmt.Errorf("route %s: unknown handler %q", route.Path, route.Handler)
+			}
+			if route.Service != "" {
+				return fmt.Errorf("route %s: handler %q is answered by the gateway, so it takes no service",
+					route.Path, route.Handler)
+			}
+			if route.Auth != AuthRequired {
+				return fmt.Errorf("route %s: handler %q needs auth %q, got %q",
+					route.Path, route.Handler, AuthRequired, route.Auth)
+			}
+		} else if _, exists := t.Services[route.Service]; !exists {
 			return fmt.Errorf("route %s: unknown service %q", route.Path, route.Service)
 		}
-		if route.Auth != AuthPublic && route.Auth != AuthRequired {
-			return fmt.Errorf("route %s: auth must be %q or %q, got %q",
-				route.Path, AuthPublic, AuthRequired, route.Auth)
+		switch route.Auth {
+		case AuthPublic, AuthRequired:
+		case AuthTicket:
+			if !route.WebSocket {
+				return fmt.Errorf("route %s: auth %q only makes sense on a websocket route",
+					route.Path, AuthTicket)
+			}
+		default:
+			return fmt.Errorf("route %s: auth must be %q, %q or %q, got %q",
+				route.Path, AuthPublic, AuthRequired, AuthTicket, route.Auth)
 		}
 		if route.StripPrefix != "" && !strings.HasPrefix(route.Path, route.StripPrefix) {
 			return fmt.Errorf("route %s: strip_prefix %q is not a prefix of the path",

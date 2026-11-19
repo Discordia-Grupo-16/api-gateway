@@ -58,6 +58,7 @@ func newShippedGateway(t *testing.T) shippedUpstreams {
 		Config:   cfg,
 		Routes:   table,
 		Verifier: verifier,
+		Tickets:  newFakeTickets(),
 		Logger:   zerolog.Nop(),
 	})
 	if err != nil {

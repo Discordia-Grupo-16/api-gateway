@@ -114,6 +114,26 @@ func TestLoadRouteTableRejectsInvalidTables(t *testing.T) {
 			want:  "rate_limit.window",
 		},
 		{
+			name:  "ticket auth outside a websocket route",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    service: identity\n    auth: ticket\n",
+			want:  "websocket",
+		},
+		{
+			name:  "unknown built-in handler",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    handler: nope\n    auth: required\n",
+			want:  "unknown handler",
+		},
+		{
+			name:  "handler together with a service",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    handler: ws-ticket\n    service: identity\n    auth: required\n",
+			want:  "takes no service",
+		},
+		{
+			name:  "handler on a public route",
+			table: "services:\n  identity:\n    url: http://identity:8000\nroutes:\n  - path: /a\n    handler: ws-ticket\n    auth: public\n",
+			want:  "needs auth",
+		},
+		{
 			name:  "no routes",
 			table: "services:\n  identity:\n    url: http://identity:8000\nroutes: []\n",
 			want:  "no routes declared",
@@ -204,6 +224,38 @@ func TestShippedRouteTableCoversTheRoleAndMemberEndpoints(t *testing.T) {
 				t.Errorf("%s %s is not declared, want it routed to community", method, path)
 			}
 		}
+	}
+}
+
+func TestShippedRouteTableDeclaresTheWebSocketTicketFlow(t *testing.T) {
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	byPath := make(map[string]config.Route, len(table.Routes))
+	for _, route := range table.Routes {
+		byPath[route.Path] = route
+	}
+
+	socket := byPath["/api/v1/ws"]
+	if !socket.UsesTicket() || !socket.WebSocket {
+		t.Errorf("/api/v1/ws = auth %q websocket %v, want a ticket websocket route", socket.Auth, socket.WebSocket)
+	}
+
+	ticket, ok := byPath["/api/v1/ws-ticket"]
+	if !ok {
+		t.Fatal("/api/v1/ws-ticket is not declared: clients could not get a ticket")
+	}
+	if ticket.Handler != config.HandlerWSTicket || !ticket.RequiresAuth() {
+		t.Errorf("/api/v1/ws-ticket = handler %q auth %q, want the ws-ticket handler behind a token", ticket.Handler, ticket.Auth)
+	}
+	if ticket.RateLimit == nil || ticket.RateLimit.Requests != 30 {
+		t.Errorf("/api/v1/ws-ticket rate limit = %+v, want 30 a minute", ticket.RateLimit)
 	}
 }
 
