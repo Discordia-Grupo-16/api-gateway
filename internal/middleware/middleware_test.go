@@ -177,3 +177,66 @@ func TestAccessLogRecordsTheOutcome(t *testing.T) {
 		}
 	}
 }
+
+// cors wraps a handler that always answers 200 with the CORS middleware for
+// one allowed origin, the way the gateway mounts it.
+func cors() http.Handler {
+	return middleware.CORS([]string{"http://localhost:5173"})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+}
+
+func TestCORSPreflightAllowsTheHeadersOfAConditionalWrite(t *testing.T) {
+	t.Parallel()
+
+	request := httptest.NewRequest(http.MethodOptions, "/api/v1/servers/s/roles/order", nil)
+	request.Header.Set("Origin", "http://localhost:5173")
+	request.Header.Set("Access-Control-Request-Method", http.MethodPut)
+	request.Header.Set("Access-Control-Request-Headers", "if-match, content-type")
+
+	recorder := httptest.NewRecorder()
+	cors().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want 204", recorder.Code)
+	}
+	allowed := strings.ToLower(recorder.Header().Get("Access-Control-Allow-Headers"))
+	for _, header := range []string{"if-match", "content-type", "authorization", strings.ToLower(observability.RequestIDHeader)} {
+		if !strings.Contains(allowed, header) {
+			t.Errorf("allow-headers = %q, want it to include %q", allowed, header)
+		}
+	}
+}
+
+func TestCORSExposesTheETagAndTheRequestID(t *testing.T) {
+	t.Parallel()
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/servers/s/roles/", nil)
+	request.Header.Set("Origin", "http://localhost:5173")
+
+	recorder := httptest.NewRecorder()
+	cors().ServeHTTP(recorder, request)
+
+	exposed := strings.ToLower(recorder.Header().Get("Access-Control-Expose-Headers"))
+	for _, header := range []string{"etag", strings.ToLower(observability.RequestIDHeader)} {
+		if !strings.Contains(exposed, header) {
+			t.Errorf("expose-headers = %q, want it to include %q", exposed, header)
+		}
+	}
+}
+
+func TestCORSSendsNothingToAnUnlistedOrigin(t *testing.T) {
+	t.Parallel()
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/servers/s/roles/", nil)
+	request.Header.Set("Origin", "http://evil.example")
+
+	recorder := httptest.NewRecorder()
+	cors().ServeHTTP(recorder, request)
+
+	for _, header := range []string{"Access-Control-Allow-Origin", "Access-Control-Expose-Headers"} {
+		if got := recorder.Header().Get(header); got != "" {
+			t.Errorf("%s = %q, want it absent for an unlisted origin", header, got)
+		}
+	}
+}
