@@ -258,6 +258,15 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Moderation: mute a member and lift the mute (SCRUM-71) --------------
+  # A PUT like the ban: it asserts a state, so muting someone already muted
+  # just replaces the duration. The DELETE lifts it and is idempotent too.
+  - path: /api/v1/servers/{serverId}/mutes/{userId}
+    methods: [PUT, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Invitations: generate and accept (stories 7 and 8) ------------------
   - path: /api/v1/servers/{serverId}/invitations/
     methods: [GET, POST]
@@ -389,6 +398,18 @@ routes:
   # LiveKit token; the audio never goes through the gateway (ADR-0005).
   - path: /api/v1/channels/{channelId}/voice-tokens
     methods: [POST]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 30
+      window: 1m
+
+  # --- Voice: re-evaluate the publish permission (SCRUM-71) ----------------
+  # The client calls it when its mute expires. chat does not trust the caller:
+  # it checks its own projection and applies the result in LiveKit.
+  - path: /api/v1/channels/{channelId}/voice-permissions
+    methods: [PUT]
     service: chat
     auth: required
     strip_prefix: /api/v1
