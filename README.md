@@ -298,4 +298,4 @@ Tracked so nothing here is mistaken for finished:
 | Real API paths | **INF-01** (OpenAPI contracts) | `configs/routes.yaml` is provisional; it covers the CP1 critical path |
 | JWT claim names | Owner of `identity` | Both `role` and `roles` are accepted in the meantime |
 | Distributed rate limiting | **INF-16** (cloud deployment) | The in-memory limiter only constrains one instance — see the ADR |
-| RS256 / JWKS | CP2 | The verifier is pluggable; the RS256 path refuses to start rather than pass tokens through |
+| RS256 / JWKS | Out of scope for the final delivery (INF-32) | Known debt. `internal/auth/jwks.go` is a deliberate stub: with `JWT_ALGORITHM=RS256` the gateway refuses to start rather than pass tokens through. HS256 with `JWT_SECRET` is the only supported mode. The stub and `JWT_JWKS_URL` stay so the migration is a change of implementation only |
