@@ -74,6 +74,18 @@ routes:
       requests: 5
       window: 1m
 
+  # Login with Google (SCRUM-21). Public: the caller holds a Google ID token,
+  # not a session. identity verifies the token; this is the per-IP limit on top of it,
+  # looser than the password login because a valid token cannot be guessed.
+  - path: /api/v1/sessions/google
+    methods: [POST]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 10
+      window: 1m
+
   # --- Password recovery (SCRUM-20) ----------------------------------------
   # Public: the person asking has no session. This is the per-IP limit; identity
   # adds the per-account one (3 emails an hour) and answers the same 202 past it,
