@@ -414,6 +414,22 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Activity status (SCRUM-27) ------------------------------------------
+  # Presence lives in chat. Both paths are longer literals than the community
+  # and identity routes next to them (/servers/{serverId}, /users/me), so they
+  # never fall into those.
+  - path: /api/v1/servers/{serverId}/presence
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/presence
+    methods: [PUT]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # One socket per user, not per channel: chat multiplexes every channel of
   # the user's servers over it and each frame carries its channelId
   # (chat's openapi.yaml, GET /api/v1/ws).
