@@ -413,6 +413,9 @@ func TestShippedRouteTableRoutesGoogleLoginPubliclyWithALimit(t *testing.T) {
 		if len(route.Methods) != 1 || route.Methods[0] != "POST" {
 			t.Errorf("%s methods = %v, want only POST", route.Path, route.Methods)
 		}
+		if route.StripPrefix != "/api/v1" {
+			t.Errorf("%s strip_prefix = %q, want /api/v1: identity serves /sessions/google", route.Path, route.StripPrefix)
+		}
 		if route.RateLimit == nil || route.RateLimit.Requests != 10 || route.RateLimit.WindowDuration() != time.Minute {
 			t.Errorf("%s rate limit = %+v, want 10 a minute", route.Path, route.RateLimit)
 		}

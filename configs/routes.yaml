@@ -74,7 +74,7 @@ routes:
       requests: 5
       window: 1m
 
-  # Login with Google (SCRUM-21, ideal). Public: the caller holds a Google ID token,
+  # Login with Google (SCRUM-21). Public: the caller holds a Google ID token,
   # not a session. identity verifies the token; this is the per-IP limit on top of it,
   # looser than the password login because a valid token cannot be guessed.
   - path: /api/v1/sessions/google
