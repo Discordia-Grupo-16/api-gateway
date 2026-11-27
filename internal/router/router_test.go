@@ -43,8 +43,11 @@ func (f *fakeChecker) IsRevoked(_ context.Context, jti string) (bool, error) {
 
 // upstreamCall is what a fake upstream service saw.
 type upstreamCall struct {
-	method        string
-	path          string
+	method string
+	path   string
+	// requestURI is the target exactly as it came over the wire, before any
+	// decoding, which path alone cannot show.
+	requestURI    string
 	query         string
 	userID        string
 	authorization string
@@ -69,6 +72,7 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 			body:          string(body),
 			method:        r.Method,
 			path:          r.URL.Path,
+			requestURI:    r.RequestURI,
 			query:         r.URL.RawQuery,
 			userID:        r.Header.Get(auth.HeaderUserID),
 			authorization: r.Header.Get("Authorization"),

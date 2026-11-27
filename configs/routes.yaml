@@ -362,6 +362,17 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Reactions (SCRUM-49) ------------------------------------------------
+  # PUT reacts and DELETE takes the caller's own reaction back; both are
+  # idempotent, so the client decides the toggle. The emoji travels
+  # percent-encoded in the last segment and is forwarded exactly as it arrived:
+  # chat decodes and validates it, the gateway does neither.
+  - path: /api/v1/channels/{channelId}/messages/{messageId}/reactions/{emoji}
+    methods: [PUT, DELETE]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Unread and read state (SCRUM-75, SCRUM-76) --------------------------
   # chat owns the read state. The two /users/me/* paths go to chat and not to
   # identity, which owns the bare /api/v1/users/me: they are longer literals,
