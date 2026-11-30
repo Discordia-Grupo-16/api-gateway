@@ -527,6 +527,29 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Incidents (SCRUM-92) -----------------------------------------------
+  # Staff can report and resolve incidents; identity enforces the staff role.
+  # Listing incidents requires a session, with admin listing restricted to staff.
+  - path: /api/v1/incidents
+    methods: [POST, GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  # Keep the literal admin route alongside the collection route; it is a
+  # separate handler in identity and checks the caller's staff role there.
+  - path: /api/v1/incidents/admin
+    methods: [GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/incidents/{incident_id}
+    methods: [DELETE]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
   # Staff only (SCRUM-83 list servers). community checks the role
   # from X-User-Role
   - path: /api/v1/admin/servers
