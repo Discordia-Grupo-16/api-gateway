@@ -378,6 +378,15 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Message search (SCRUM-50) -------------------------------------------
+  # chat authorises the caller and searches across its own projection.
+  # ?q and/or ?authorId required; ?before and ?limit for pagination.
+  - path: /api/v1/servers/{serverId}/messages/search
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Edit and delete a message (SCRUM-44, SCRUM-45) ----------------------
   # chat owns the message and authorises the caller (author, or
   # MANAGE_MESSAGES for DELETE) against its projection. Sending stays on the
