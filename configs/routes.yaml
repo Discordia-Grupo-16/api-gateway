@@ -364,6 +364,13 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- File upload (SCRUM-48) ----------------------------------------------
+  - path: /api/v1/files/upload
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Messaging (story 15) ------------------------------------------------
   - path: /api/v1/channels/{channelId}/messages
     methods: [GET]
