@@ -12,11 +12,21 @@ import (
 // preflightMaxAge is how long a browser may cache a preflight result.
 const preflightMaxAge = 10 * time.Minute
 
-// allowedRequestHeaders are the headers a browser client may send.
+// allowedRequestHeaders are the headers a browser client may send. If-Match
+// carries the version a conditional write was based on, like reordering the
+// roles of a server.
 var allowedRequestHeaders = strings.Join([]string{
 	"Authorization",
 	"Content-Type",
+	"If-Match",
 	observability.RequestIDHeader,
+}, ", ")
+
+// exposedResponseHeaders are the response headers the browser lets the
+// client's JavaScript read. ETag is the version a later If-Match sends back.
+var exposedResponseHeaders = strings.Join([]string{
+	observability.RequestIDHeader,
+	"ETag",
 }, ", ")
 
 // allowedMethods are the verbs the gateway forwards.
@@ -56,7 +66,7 @@ func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 
 			if _, ok := allowed[origin]; origin != "" && (ok || wildcard) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
-				w.Header().Set("Access-Control-Expose-Headers", observability.RequestIDHeader)
+				w.Header().Set("Access-Control-Expose-Headers", exposedResponseHeaders)
 			}
 
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
