@@ -270,6 +270,15 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Moderation: mute a member and lift the mute (SCRUM-71) --------------
+  # A PUT like the ban: it asserts a state, so muting someone already muted
+  # just replaces the duration. The DELETE lifts it and is idempotent too.
+  - path: /api/v1/servers/{serverId}/mutes/{userId}
+    methods: [PUT, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Invitations: generate and accept (stories 7 and 8) ------------------
   - path: /api/v1/servers/{serverId}/invitations/
     methods: [GET, POST]
@@ -363,8 +372,24 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- File upload (SCRUM-48) ----------------------------------------------
+  - path: /api/v1/files/upload
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Messaging (story 15) ------------------------------------------------
   - path: /api/v1/channels/{channelId}/messages
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Message search (SCRUM-50) -------------------------------------------
+  # chat authorises the caller and searches across its own projection.
+  # ?q and/or ?authorId required; ?before and ?limit for pagination.
+  - path: /api/v1/servers/{serverId}/messages/search
     methods: [GET]
     service: chat
     auth: required
@@ -415,11 +440,48 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Notification settings (SCRUM-77, SCRUM-78) -------------------------
+  # chat owns the settings, so the three paths go to chat and not to identity,
+  # which owns the bare /api/v1/users/me. Like /users/me/unread above, they are
+  # longer literals, so they never fall into /users/me or /users/{userId}.
+  # Silencing (SCRUM-77) is the same PUT with `muted: true`: there is no route
+  # of its own. No per-route rate limit: changing a setting is a click, and the
+  # platform-wide throttle is enough.
+  - path: /api/v1/users/me/notification-settings
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/notification-settings/servers/{serverId}
+    methods: [PUT, DELETE]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/notification-settings/channels/{channelId}
+    methods: [PUT, DELETE]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Voice channel (SCRUM-51) --------------------------------------------
   # chat authorises the caller against its projection and signs a short-lived
   # LiveKit token; the audio never goes through the gateway (ADR-0005).
   - path: /api/v1/channels/{channelId}/voice-tokens
     methods: [POST]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 30
+      window: 1m
+
+  # --- Voice: re-evaluate the publish permission (SCRUM-71) ----------------
+  # The client calls it when its mute expires. chat does not trust the caller:
+  # it checks its own projection and applies the result in LiveKit.
+  - path: /api/v1/channels/{channelId}/voice-permissions
+    methods: [PUT]
     service: chat
     auth: required
     strip_prefix: /api/v1
