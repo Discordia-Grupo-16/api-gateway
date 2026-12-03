@@ -399,6 +399,14 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # SCRUM-65: the fixed segment resolves before {roleId}. If-Match and ETag
+  # pass through untouched.
+  - path: /api/v1/servers/{serverId}/roles/order
+    methods: [PUT]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   - path: /api/v1/servers/{serverId}/roles/{roleId}
     methods: [PATCH, DELETE]
     service: community
@@ -417,8 +425,24 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- File upload (SCRUM-48) ----------------------------------------------
+  - path: /api/v1/files/upload
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Messaging (story 15) ------------------------------------------------
   - path: /api/v1/channels/{channelId}/messages
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Message search (SCRUM-50) -------------------------------------------
+  # chat authorises the caller and searches across its own projection.
+  # ?q and/or ?authorId required; ?before and ?limit for pagination.
+  - path: /api/v1/servers/{serverId}/messages/search
     methods: [GET]
     service: chat
     auth: required
