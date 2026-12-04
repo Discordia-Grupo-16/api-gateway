@@ -291,8 +291,22 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Moderation: ban and unban words (SCRUM-74) --------------------------
+  # community checks MANAGE_SERVER and publishes the banned-word events.
+  - path: /api/v1/banned_words
+    methods: [GET, POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   - path: /api/v1/servers/{serverId}/reports
     methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/banned_words/{word_id}
+    methods: [DELETE]
     service: community
     auth: required
     strip_prefix: /api/v1
@@ -550,6 +564,22 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Activity status (SCRUM-27) ------------------------------------------
+  # Presence lives in chat. Both paths are longer literals than the community
+  # and identity routes next to them (/servers/{serverId}, /users/me), so they
+  # never fall into those.
+  - path: /api/v1/servers/{serverId}/presence
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/presence
+    methods: [PUT]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # One socket per user, not per channel: chat multiplexes every channel of
   # the user's servers over it and each frame carries its channelId
   # (chat's openapi.yaml, GET /api/v1/ws).
@@ -590,6 +620,29 @@ routes:
   # from X-User-Role and answers 403 itself (contract D4).
   - path: /api/v1/admin/users/{userId}/suspension
     methods: [POST, DELETE]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Incidents (SCRUM-92) -----------------------------------------------
+  # Staff can report and resolve incidents; identity enforces the staff role.
+  # Listing incidents requires a session, with admin listing restricted to staff.
+  - path: /api/v1/incidents
+    methods: [POST, GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  # Keep the literal admin route alongside the collection route; it is a
+  # separate handler in identity and checks the caller's staff role there.
+  - path: /api/v1/incidents/admin
+    methods: [GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/incidents/{incident_id}
+    methods: [DELETE]
     service: identity
     auth: required
     strip_prefix: /api/v1
