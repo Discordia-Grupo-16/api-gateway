@@ -279,6 +279,20 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Moderation: ban and unban words (SCRUM-74) --------------------------
+  # community checks MANAGE_SERVER and publishes the banned-word events.
+  - path: /api/v1/banned_words
+    methods: [GET, POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/banned_words/{word_id}
+    methods: [DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Invitations: generate and accept (stories 7 and 8) ------------------
   - path: /api/v1/servers/{serverId}/invitations/
     methods: [GET, POST]
