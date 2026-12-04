@@ -289,7 +289,7 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
-  # --- Reports on a message or a user (ADR-0020) ----------------------------
+  # --- Reports on a message or a user (ADR-0021) ----------------------------
   # The reports live in community: any member creates one and asks for their
   # own pending one; only moderators list, count and review them. community
   # decides every permission. No route-level rate limit: the global per-user
