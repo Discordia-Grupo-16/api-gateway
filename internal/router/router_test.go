@@ -43,8 +43,11 @@ func (f *fakeChecker) IsRevoked(_ context.Context, jti string) (bool, error) {
 
 // upstreamCall is what a fake upstream service saw.
 type upstreamCall struct {
-	method        string
-	path          string
+	method string
+	path   string
+	// requestURI is the target exactly as it came over the wire, before any
+	// decoding, which path alone cannot show.
+	requestURI    string
 	query         string
 	userID        string
 	authorization string
@@ -52,10 +55,15 @@ type upstreamCall struct {
 	legacyRoles   string
 	requestID     string
 	correlationID string
+	ifMatch       string
 	body          string
 }
 
 // newUpstream starts a fake service that records the last call it received.
+// upstreamETag is the version every fake upstream answers with, so a test can
+// check that the gateway hands it back to the client untouched.
+const upstreamETag = `"v2"`
+
 func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCall) {
 	t.Helper()
 
@@ -69,6 +77,7 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 			body:          string(body),
 			method:        r.Method,
 			path:          r.URL.Path,
+			requestURI:    r.RequestURI,
 			query:         r.URL.RawQuery,
 			userID:        r.Header.Get(auth.HeaderUserID),
 			authorization: r.Header.Get("Authorization"),
@@ -76,9 +85,11 @@ func newUpstream(t *testing.T, status int) (*httptest.Server, func() upstreamCal
 			legacyRoles:   r.Header.Get("X-User-Roles"),
 			requestID:     r.Header.Get(observability.RequestIDHeader),
 			correlationID: r.Header.Get(observability.CorrelationIDHeader),
+			ifMatch:       r.Header.Get("If-Match"),
 		}
 		mu.Unlock()
 
+		w.Header().Set("ETag", upstreamETag)
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`{"data":"ok"}`))
 	}))

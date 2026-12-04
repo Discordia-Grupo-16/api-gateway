@@ -74,6 +74,18 @@ routes:
       requests: 5
       window: 1m
 
+  # Login with Google (SCRUM-21). Public: the caller holds a Google ID token,
+  # not a session. identity verifies the token; this is the per-IP limit on top of it,
+  # looser than the password login because a valid token cannot be guessed.
+  - path: /api/v1/sessions/google
+    methods: [POST]
+    service: identity
+    auth: public
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 10
+      window: 1m
+
   # --- Password recovery (SCRUM-20) ----------------------------------------
   # Public: the person asking has no session. This is the per-IP limit; identity
   # adds the per-account one (3 emails an hour) and answers the same 202 past it,
@@ -258,6 +270,82 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Moderation: mute a member and lift the mute (SCRUM-71) --------------
+  # A PUT like the ban: it asserts a state, so muting someone already muted
+  # just replaces the duration. The DELETE lifts it and is idempotent too.
+  - path: /api/v1/servers/{serverId}/mutes/{userId}
+    methods: [PUT, DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Moderation: the audit log of a server --------------------------------
+  # community decides who sees it (VIEW_AUDIT_LOG) and in what order it checks;
+  # the gateway only routes. No route-level rate limit: the global per-user one
+  # is enough for a paged read.
+  - path: /api/v1/servers/{serverId}/audit-log
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Reports on a message or a user (ADR-0021) ----------------------------
+  # The reports live in community: any member creates one and asks for their
+  # own pending one; only moderators list, count and review them. community
+  # decides every permission. No route-level rate limit: the global per-user
+  # one is enough. A POST is never retried here (ADR-0009): the client retries
+  # with the same clientReportId.
+  - path: /api/v1/servers/{serverId}/reports/mine
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Moderation: ban and unban words (SCRUM-74) --------------------------
+  # community checks MANAGE_SERVER and publishes the banned-word events.
+  - path: /api/v1/banned_words
+    methods: [GET, POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/reports
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/banned_words/{word_id}
+    methods: [DELETE]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/report-groups
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/report-summary
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/report-reviews
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # The copy of each reported message is chat's, which owns the message.
+  - path: /api/v1/servers/{serverId}/report-snapshots
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Invitations: generate and accept (stories 7 and 8) ------------------
   - path: /api/v1/servers/{serverId}/invitations/
     methods: [GET, POST]
@@ -325,6 +413,14 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # SCRUM-65: the fixed segment resolves before {roleId}. If-Match and ETag
+  # pass through untouched.
+  - path: /api/v1/servers/{serverId}/roles/order
+    methods: [PUT]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   - path: /api/v1/servers/{serverId}/roles/{roleId}
     methods: [PATCH, DELETE]
     service: community
@@ -343,8 +439,24 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- File upload (SCRUM-48) ----------------------------------------------
+  - path: /api/v1/files/upload
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Messaging (story 15) ------------------------------------------------
   - path: /api/v1/channels/{channelId}/messages
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Message search (SCRUM-50) -------------------------------------------
+  # chat authorises the caller and searches across its own projection.
+  # ?q and/or ?authorId required; ?before and ?limit for pagination.
+  - path: /api/v1/servers/{serverId}/messages/search
     methods: [GET]
     service: chat
     auth: required
@@ -358,6 +470,17 @@ routes:
   # unaffected.
   - path: /api/v1/channels/{channelId}/messages/{messageId}
     methods: [PATCH, DELETE]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Reactions (SCRUM-49) ------------------------------------------------
+  # PUT reacts and DELETE takes the caller's own reaction back; both are
+  # idempotent, so the client decides the toggle. The emoji travels
+  # percent-encoded in the last segment and is forwarded exactly as it arrived:
+  # chat decodes and validates it, the gateway does neither.
+  - path: /api/v1/channels/{channelId}/messages/{messageId}/reactions/{emoji}
+    methods: [PUT, DELETE]
     service: chat
     auth: required
     strip_prefix: /api/v1
@@ -384,11 +507,48 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Notification settings (SCRUM-77, SCRUM-78) -------------------------
+  # chat owns the settings, so the three paths go to chat and not to identity,
+  # which owns the bare /api/v1/users/me. Like /users/me/unread above, they are
+  # longer literals, so they never fall into /users/me or /users/{userId}.
+  # Silencing (SCRUM-77) is the same PUT with `muted: true`: there is no route
+  # of its own. No per-route rate limit: changing a setting is a click, and the
+  # platform-wide throttle is enough.
+  - path: /api/v1/users/me/notification-settings
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/notification-settings/servers/{serverId}
+    methods: [PUT, DELETE]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/notification-settings/channels/{channelId}
+    methods: [PUT, DELETE]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Voice channel (SCRUM-51) --------------------------------------------
   # chat authorises the caller against its projection and signs a short-lived
   # LiveKit token; the audio never goes through the gateway (ADR-0005).
   - path: /api/v1/channels/{channelId}/voice-tokens
     methods: [POST]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+    rate_limit:
+      requests: 30
+      window: 1m
+
+  # --- Voice: re-evaluate the publish permission (SCRUM-71) ----------------
+  # The client calls it when its mute expires. chat does not trust the caller:
+  # it checks its own projection and applies the result in LiveKit.
+  - path: /api/v1/channels/{channelId}/voice-permissions
+    methods: [PUT]
     service: chat
     auth: required
     strip_prefix: /api/v1
@@ -410,6 +570,22 @@ routes:
 
   - path: /api/v1/servers/{serverId}/voice-participants
     methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Activity status (SCRUM-27) ------------------------------------------
+  # Presence lives in chat. Both paths are longer literals than the community
+  # and identity routes next to them (/servers/{serverId}, /users/me), so they
+  # never fall into those.
+  - path: /api/v1/servers/{serverId}/presence
+    methods: [GET]
+    service: chat
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/users/me/presence
+    methods: [PUT]
     service: chat
     auth: required
     strip_prefix: /api/v1
@@ -454,6 +630,29 @@ routes:
   # from X-User-Role and answers 403 itself (contract D4).
   - path: /api/v1/admin/users/{userId}/suspension
     methods: [POST, DELETE]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  # --- Incidents (SCRUM-92) -----------------------------------------------
+  # Staff can report and resolve incidents; identity enforces the staff role.
+  # Listing incidents requires a session, with admin listing restricted to staff.
+  - path: /api/v1/incidents
+    methods: [POST, GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  # Keep the literal admin route alongside the collection route; it is a
+  # separate handler in identity and checks the caller's staff role there.
+  - path: /api/v1/incidents/admin
+    methods: [GET]
+    service: identity
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/incidents/{incident_id}
+    methods: [DELETE]
     service: identity
     auth: required
     strip_prefix: /api/v1

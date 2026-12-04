@@ -212,6 +212,7 @@ func TestShippedRouteTableCoversTheRoleAndMemberEndpoints(t *testing.T) {
 		"/api/v1/servers/{serverId}/bans/":                           {"GET"},
 		"/api/v1/servers/{serverId}/bans/{userId}":                   {"PUT", "DELETE"},
 		"/api/v1/servers/{serverId}/members/{userId}":                {"DELETE"},
+		"/api/v1/servers/{serverId}/mutes/{userId}":                  {"PUT", "DELETE"},
 	}
 	for path, methods := range wanted {
 		declared, ok := methodsByPath[path]
@@ -369,6 +370,41 @@ func TestShippedRouteTableRoutesTwoFactorWithTheRightAuthAndLimits(t *testing.T)
 	}
 }
 
+func TestShippedRouteTableRoutesPresenceToChatWithASession(t *testing.T) {
+	// Both paths sit under prefixes that other services own (/servers is
+	// community's, /users/me is identity's), so the service is what matters.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	wanted := map[string]string{
+		"/api/v1/servers/{serverId}/presence": "GET",
+		"/api/v1/users/me/presence":           "PUT",
+	}
+	for _, route := range table.Routes {
+		method, ok := wanted[route.Path]
+		if !ok {
+			continue
+		}
+		delete(wanted, route.Path)
+		if route.Service != "chat" || !route.RequiresAuth() || route.StripPrefix != "/api/v1" {
+			t.Errorf("%s: service %q, auth required %v, strip prefix %q; want chat, true, /api/v1",
+				route.Path, route.Service, route.RequiresAuth(), route.StripPrefix)
+		}
+		if len(route.Methods) != 1 || route.Methods[0] != method {
+			t.Errorf("%s methods = %v, want [%s]", route.Path, route.Methods, method)
+		}
+	}
+	for path := range wanted {
+		t.Errorf("%s is not declared", path)
+	}
+}
+
 func TestShippedRouteTableHasNoDeadAuthRoutes(t *testing.T) {
 	// identity serves login and refresh at /sessions and /sessions/refresh. The
 	// /auth/* paths pointed at endpoints it does not have, so they only ever
@@ -387,4 +423,39 @@ func TestShippedRouteTableHasNoDeadAuthRoutes(t *testing.T) {
 			t.Errorf("%s is declared, but identity has no such endpoint", route.Path)
 		}
 	}
+}
+
+func TestShippedRouteTableRoutesGoogleLoginPubliclyWithALimit(t *testing.T) {
+	// The caller holds a Google ID token and no session, so the route is public,
+	// and that is exactly why it carries a per-IP limit. A route that went missing,
+	// turned protected or lost its limit would pass every other test: the upstream
+	// is never reached.
+	for _, variable := range []string{"IDENTITY", "COMMUNITY", "CHAT"} {
+		t.Setenv("UPSTREAM_"+variable+"_URL", "http://"+strings.ToLower(variable)+":8000")
+	}
+
+	table, err := config.LoadRouteTable(filepath.Join("..", "..", "configs", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("the committed routes.yaml does not load: %v", err)
+	}
+
+	for _, route := range table.Routes {
+		if route.Path != "/api/v1/sessions/google" {
+			continue
+		}
+		if route.Service != "identity" || route.RequiresAuth() {
+			t.Errorf("%s = service %q, requires auth %v, want identity and public", route.Path, route.Service, route.RequiresAuth())
+		}
+		if len(route.Methods) != 1 || route.Methods[0] != "POST" {
+			t.Errorf("%s methods = %v, want only POST", route.Path, route.Methods)
+		}
+		if route.StripPrefix != "/api/v1" {
+			t.Errorf("%s strip_prefix = %q, want /api/v1: identity serves /sessions/google", route.Path, route.StripPrefix)
+		}
+		if route.RateLimit == nil || route.RateLimit.Requests != 10 || route.RateLimit.WindowDuration() != time.Minute {
+			t.Errorf("%s rate limit = %+v, want 10 a minute", route.Path, route.RateLimit)
+		}
+		return
+	}
+	t.Error("/api/v1/sessions/google is not declared: the Google login would answer 404 at the gateway")
 }
