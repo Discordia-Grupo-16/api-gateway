@@ -279,6 +279,16 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Moderation: the audit log of a server --------------------------------
+  # community decides who sees it (VIEW_AUDIT_LOG) and in what order it checks;
+  # the gateway only routes. No route-level rate limit: the global per-user one
+  # is enough for a paged read.
+  - path: /api/v1/servers/{serverId}/audit-log
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Reports on a message or a user (ADR-0021) ----------------------------
   # The reports live in community: any member creates one and asks for their
   # own pending one; only moderators list, count and review them. community
