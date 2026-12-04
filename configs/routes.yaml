@@ -279,6 +279,18 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  # --- Reports on a message or a user (ADR-0021) ----------------------------
+  # The reports live in community: any member creates one and asks for their
+  # own pending one; only moderators list, count and review them. community
+  # decides every permission. No route-level rate limit: the global per-user
+  # one is enough. A POST is never retried here (ADR-0009): the client retries
+  # with the same clientReportId.
+  - path: /api/v1/servers/{serverId}/reports/mine
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   # --- Moderation: ban and unban words (SCRUM-74) --------------------------
   # community checks MANAGE_SERVER and publishes the banned-word events.
   - path: /api/v1/banned_words
@@ -287,9 +299,40 @@ routes:
     auth: required
     strip_prefix: /api/v1
 
+  - path: /api/v1/servers/{serverId}/reports
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
   - path: /api/v1/banned_words/{word_id}
     methods: [DELETE]
     service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/report-groups
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/report-summary
+    methods: [GET]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  - path: /api/v1/servers/{serverId}/report-reviews
+    methods: [POST]
+    service: community
+    auth: required
+    strip_prefix: /api/v1
+
+  # The copy of each reported message is chat's, which owns the message.
+  - path: /api/v1/servers/{serverId}/report-snapshots
+    methods: [GET]
+    service: chat
     auth: required
     strip_prefix: /api/v1
 
